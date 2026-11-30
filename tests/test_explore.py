@@ -54,8 +54,8 @@ def test_event_card_contains_only_published_matching_analyses(client, event, mak
     response = client.get(URL)
     assert response.status_code == 200
     data = response.json()
-    assert data["count"] == 1 and data["analysis_count"] == 2
-    card = data["results"][0]
+    assert data["count"] == 2 and data["analysis_count"] == 3
+    card = next(row for row in data["results"] if row["kind"] == "event")
     assert card["title"] == "Flood in Nepal 2026"
     assert card["purposes"] == ["Exposure"]
     assert card["date"].startswith("2026-08-25")
@@ -113,14 +113,18 @@ def test_filters_change_card_contents_counts_and_purposes(client, event, make_ru
     assert client.get(URL, {"status": "failed"}).json()["count"] == 0
 
 
-def test_non_montandon_and_unviewable_runs_are_excluded(client, event, make_run, earth_search):
+def test_generic_catalogs_are_included_but_unviewable_runs_are_excluded(
+    client, event, make_run, earth_search
+):
     unpublished = make_run(event)
     unpublished.output_url = ""
     unpublished.save()
     generic = StacItem.objects.create(catalog=earth_search, collection="events", item_id="event")
     make_run(generic)
     data = client.get(URL).json()
-    assert data["count"] == 0 and data["analysis_count"] == 0 and data["results"] == []
+    assert data["count"] == 1 and data["analysis_count"] == 1
+    assert data["results"][0]["kind"] == "analysis"
+    assert data["results"][0]["catalog"] == earth_search.slug
 
 
 def test_repeated_hazard_matches_do_not_duplicate_analyses(client, event, make_run, hazards):
@@ -154,11 +158,16 @@ def test_reference_linked_analyses_appear_once_in_event_cards(client, event, mak
     event.event_refs = ["glide:FL-2026-000001-NPL", "glide:FL-2026-000001"]
     event.save()
     linked = make_run(event_refs=["glide:FL-2026-000001-NPL", "glide:FL-2026-000001"])
-    make_run(event_refs=["glide:FL-2099-000099"])
+    unmatched = make_run(event_refs=["glide:FL-2099-000099"])
     direct = make_run(event, event_refs=["glide:FL-2026-000001"])
     data = client.get(URL).json()
-    assert data["count"] == 1 and data["analysis_count"] == 2
-    assert {row["id"] for row in data["results"][0]["analyses"]} == {str(linked.pk), str(direct.pk)}
+    assert data["count"] == 2 and data["analysis_count"] == 3
+    assert {
+        row["id"] for row in next(row for row in data["results"] if row["kind"] == "event")["analyses"]
+    } == {str(linked.pk), str(direct.pk)}
+
+    standalone = [row for row in data["results"] if row["kind"] == "analysis"]
+    assert len(standalone) == 1 and standalone[0]["analyses"][0]["id"] == str(unmatched.pk)
 
 
 def test_episode_stems_group_within_catalog_only(client, event, montandon, make_run):
@@ -484,11 +493,177 @@ def test_catalog_selection_does_not_reassign_other_catalogs_runs(client, event, 
         assert str(excluded.pk) not in ids
 
 
-def test_catalog_choices_exclude_inactive_and_generic_sources(client, montandon, earth_search):
+def test_catalog_choices_include_every_active_profile(client, montandon, earth_search):
     StacCatalog.objects.create(name="Disabled", slug="disabled", profile="montandon", is_active=False)
     other = StacCatalog.objects.create(name="Other", slug="other", profile="montandon")
     choices = client.get("/api/runs/explore-options/").json()["catalogs"]
-    assert {choice["slug"] for choice in choices} == {montandon.slug, other.slug}
+    assert {choice["slug"] for choice in choices} == {montandon.slug, other.slug, earth_search.slug}
+
+
+def test_uploads_without_catalogs_or_locations_are_discoverable(client):
+    upload = NotebookRun.objects.create(
+        trigger="upload",
+        status=RunStatus.PUBLISHED,
+        display_title="Independent assessment",
+        output_url="/published/upload/index.html",
+        summary="Uploaded elsewhere",
+    )
+    cards = client.get(URL).json()
+    markers = client.get(MAP_URL).json()
+    assert cards["count"] == markers["count"] == 1
+    assert cards["analysis_count"] == markers["analysis_count"] == 1
+    card = cards["results"][0]
+    assert card["kind"] == "analysis" and card["catalog"] is None
+    assert card["title"] == upload.title
+    assert card["analyses"][0]["notebook"] is None
+    assert card["analyses"][0]["summary"] == "Uploaded elsewhere"
+    assert markers["results"][0]["position"] is None
+    assert markers["results"][0]["position_source"] is None
+    assert client.get(URL, {"catalog": "~none"}).json()["count"] == 1
+    assert client.get(URL, {"catalog": "missing"}).json()["count"] == 0
+
+
+def test_standalone_analyses_use_their_analysis_area(client, make_run, nepal):
+    from django.contrib.gis.geos import Point
+
+    run = make_run(display_title="Regional risk assessment")
+    marker = client.get(MAP_URL).json()["results"][0]
+    assert marker["id"] == f"analysis:{run.pk}"
+    assert marker["kind"] == "analysis" and marker["catalog"] is None
+    assert marker["position_source"] == "analysis_area"
+    assert nepal["a1"].geom.covers(Point(*marker["position"]))
+
+
+def test_generic_item_without_event_role_is_not_an_invented_event(client, earth_search, template):
+    from django.contrib.gis.geos import Point
+
+    item = StacItem.objects.create(
+        catalog=earth_search,
+        collection="sentinel-2",
+        item_id="scene",
+        title="Satellite scene",
+        geom=Point(85, 28, srid=4326),
+    )
+    run = NotebookRun.objects.create(
+        notebook=template,
+        stac_item=item,
+        status=RunStatus.PUBLISHED,
+        output_url="/published/scene/index.html",
+    )
+    cards = client.get(URL, {"catalog": earth_search.slug}).json()
+    marker = client.get(MAP_URL, {"catalog": earth_search.slug}).json()["results"][0]
+    assert cards["results"][0]["kind"] == "analysis"
+    assert cards["results"][0]["analyses"][0]["id"] == str(run.pk)
+    assert marker["position"] == [85, 28]
+    assert marker["position_source"] == "stac_item"
+    assert client.get(URL, {"catalog": "~none"}).json()["count"] == 0
+
+
+def test_generic_catalog_can_explicitly_identify_events(client, earth_search, make_run):
+    item = StacItem.objects.create(
+        catalog=earth_search,
+        collection="events",
+        item_id="incident",
+        title="Generic event",
+        roles=["event"],
+    )
+    make_run(item)
+    make_run(item)
+    cards = client.get(URL).json()
+    assert cards["count"] == 1 and cards["analysis_count"] == 2
+    assert cards["results"][0]["kind"] == "event"
+    assert cards["results"][0]["title"] == "Generic event"
+
+
+def test_catalog_filter_excludes_unassigned_runs_and_keeps_reference_links(client, event, make_run):
+    direct = make_run(event)
+    linked = make_run(event_refs=[f"corr:{event.correlation_id}"])
+    unassigned = make_run(display_title="Independent")
+    cards = client.get(URL, {"catalog": event.catalog.slug}).json()
+    ids = {row["id"] for card in cards["results"] for row in card["analyses"]}
+    assert ids == {str(direct.pk), str(linked.pk)}
+    unassigned_cards = client.get(URL, {"catalog": "~none"}).json()
+    assert unassigned_cards["count"] == 1
+    assert unassigned_cards["results"][0]["analyses"][0]["id"] == str(unassigned.pk)
+
+
+def test_standalone_filters_search_and_map_use_the_same_results(client, make_run, hazards):
+    keep = make_run(display_title="School assessment", trigger="upload")
+    make_run(display_title="Hospital assessment")
+    RunFacet.objects.create(run=keep, option=hazards["flood"], source="manual")
+    for query in [{"search": "School"}, {"hazard": "flood"}, {"country": "NPL", "search": "School"}]:
+        cards = client.get(URL, query).json()
+        markers = client.get(MAP_URL, query).json()
+        assert cards["count"] == markers["count"] == 1
+        assert cards["analysis_count"] == markers["analysis_count"] == 1
+        assert cards["results"][0]["analyses"][0]["id"] == str(keep.pk)
+        assert cards["results"][0]["id"] == markers["results"][0]["id"]
+
+
+def test_mixed_results_share_pagination_and_do_not_duplicate_event_runs(
+    client, event, make_run, earth_search, monkeypatch
+):
+    class SmallPage(PageNumberPagination):
+        page_size = 1
+
+    monkeypatch.setattr(NotebookRunViewSet, "pagination_class", SmallPage)
+    event_run = make_run(event)
+    independent = make_run()
+    item = StacItem.objects.create(catalog=earth_search, collection="scenes", item_id="scene")
+    scene_run = make_run(item)
+    markers = client.get(MAP_URL).json()
+    assert markers["count"] == 3 and markers["analysis_count"] == 3
+    ids = []
+    for marker in markers["results"]:
+        cards = client.get(URL, {"page": marker["page"]}).json()
+        assert len(cards["results"]) == 1
+        assert cards["results"][0]["id"] == marker["id"]
+        ids.extend(row["id"] for row in cards["results"][0]["analyses"])
+    assert len(ids) == len(set(ids)) == 3
+    assert set(ids) == {str(event_run.pk), str(independent.pk), str(scene_run.pk)}
+
+
+def test_inactive_generic_catalog_does_not_become_uncataloged(client, earth_search, make_run):
+    item = StacItem.objects.create(catalog=earth_search, collection="scenes", item_id="scene")
+    make_run(item)
+    earth_search.is_active = False
+    earth_search.save()
+    for endpoint in [URL, MAP_URL]:
+        for query in [{}, {"catalog": earth_search.slug}, {"catalog": "~none"}]:
+            assert client.get(endpoint, query).json()["count"] == 0
+
+
+def test_invalid_geometry_point_falls_back_to_a_valid_stac_bbox(client, earth_search, template):
+    from django.contrib.gis.geos import Point
+
+    item = StacItem.objects.create(
+        catalog=earth_search,
+        collection="scenes",
+        item_id="scene",
+        geom=Point(200, 28, srid=4326),
+        bbox=[84, 27, 86, 29],
+    )
+    NotebookRun.objects.create(
+        notebook=template,
+        stac_item=item,
+        status=RunStatus.PUBLISHED,
+        output_url="/published/scene/index.html",
+    )
+    marker = client.get(MAP_URL).json()["results"][0]
+    assert marker["position"] == [85, 28]
+    assert marker["position_source"] == "stac_item"
+
+
+def test_standalone_location_loading_does_not_add_queries_per_run(
+    client, make_run, django_assert_max_num_queries
+):
+    make_run()
+    with django_assert_max_num_queries(100) as small:
+        client.get(URL)
+    for _ in range(8):
+        make_run()
+    with django_assert_max_num_queries(len(small.captured_queries)):
+        client.get(URL)
 
 
 def test_cards_describe_each_analysis_so_reruns_can_be_told_apart(client, event, make_run, template, nepal):

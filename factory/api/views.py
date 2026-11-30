@@ -21,7 +21,7 @@ from factory.catalog import facets
 from factory.catalog.models import AdminArea, Country, Facet, FacetOption
 from factory.events import disasters as D
 from factory.events import refs as event_refs
-from factory.events.models import CatalogProfile, StacCatalog, StacItem, TriggerRule
+from factory.events.models import StacCatalog, StacItem, TriggerRule
 from factory.events.stac_client import StacClientError
 from factory.notebooks import explore
 from factory.notebooks import templates as T
@@ -328,7 +328,7 @@ class NotebookRunViewSet(
         filter_backends=[filters.DjangoFilterBackend, OrderingFilter],
     )
     def events(self, request):
-        """Return paginated Montandon event cards, applying the existing run and facet filters."""
+        """Return event groups and standalone analyses using the shared run and facet filters."""
         runs = explore.event_runs(self.filter_queryset(self.get_queryset()))
         groups = self._explore_groups(runs, request)
         page = self.paginate_queryset(groups)
@@ -358,7 +358,7 @@ class NotebookRunViewSet(
         filter_backends=[filters.DjangoFilterBackend, OrderingFilter],
     )
     def event_map(self, request):
-        """Return matching markers from active Montandon catalogs across all sidebar pages."""
+        """Return matching result markers from all active catalogs and uncataloged analyses."""
         runs = explore.event_runs(self.filter_queryset(self.get_queryset()))
         groups = self._explore_groups(runs, request)
         page_size = self.paginator.get_page_size(request) if self.paginator else None
@@ -374,15 +374,13 @@ class NotebookRunViewSet(
 
     @action(detail=False, methods=["get"], url_path="explore-options", filter_backends=[])
     def explore_options(self, request):
-        """List active Montandon sources and registered choices without catalog credentials.
+        """List all active STAC sources and registered choices without catalog credentials.
 
         No catalog parameter means all active sources. The nullable singular field identifies an
         explicitly selected source; ``catalogs`` supplies the complete catalog picker.
         """
         sources = list(
-            StacCatalog.objects.filter(profile=CatalogProfile.MONTANDON, is_active=True)
-            .order_by("name", "pk")
-            .values("slug", "name")
+            StacCatalog.objects.filter(is_active=True).order_by("name", "pk").values("slug", "name")
         )
         slug = request.query_params.get("catalog")
         source = next((source for source in sources if source["slug"] == slug), None)
