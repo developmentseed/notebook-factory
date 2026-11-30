@@ -12,11 +12,11 @@ interface ExploreFiltersProps {
 }
 
 /**
- * Render the mockup's country, hazard, purpose controls and on-demand event search.
+ * Render catalog, country, hazard and notebook choices supplied by Django, plus event search.
  * Selects update the shared URL; event search submits explicitly so typing never moves the map.
  *
  * @param props - Registered options, current URL state and route-owned change handlers.
- * @param props.options - Existing Django country, hazard and template choices.
+ * @param props.options - Active catalogs and registered Django country, hazard and template choices.
  * @param props.params - Current filter selections.
  * @param props.onChange - Applies a filter to both map and sidebar.
  * @param props.onClear - Resets filters within the current Montandon catalog.
@@ -42,6 +42,39 @@ export function ExploreFilters({ options, params, onChange, onClear }: ExploreFi
 
   return (
     <div className='explore-toolbar'>
+      <div className='explore-filter catalog-filter'>
+        <Text as='label' htmlFor='explore-catalog' size='2' weight='medium'>
+          Catalog
+        </Text>
+        <Select.Root
+          value={params.get('catalog') || 'all catalogs'}
+          onValueChange={(value) => onChange('catalog', value === 'all catalogs' ? '' : value)}
+          name='catalog'
+        >
+          <Select.Trigger
+            id='explore-catalog'
+            color='gray'
+            variant='ghost'
+            radius='small'
+            aria-label='Catalog'
+            data-active={Boolean(params.get('catalog'))}
+          />
+          <Select.Content
+            position='popper'
+            color='gray'
+            variant='soft'
+            highContrast
+            className='explore-select-menu'
+          >
+            <Select.Item value='all catalogs'>All Montandon catalogs</Select.Item>
+            {options.catalogs.map((catalog) => (
+              <Select.Item key={catalog.slug} value={catalog.slug}>
+                {catalog.name}
+              </Select.Item>
+            ))}
+          </Select.Content>
+        </Select.Root>
+      </div>
       <div className='explore-filter country-filter'>
         <Text as='label' htmlFor='explore-country' size='2' weight='medium'>
           Country
@@ -188,7 +221,7 @@ export function ExploreFilters({ options, params, onChange, onClear }: ExploreFi
                   enterKeyHint='search'
                 />
                 <Text as='p' size='1' color='gray'>
-                  Search {options.catalog?.name} events with published analyses.
+                  Search events with published analyses in the selected catalogs.
                 </Text>
                 <Button type='submit' size='2' color='gray' highContrast>
                   Search
