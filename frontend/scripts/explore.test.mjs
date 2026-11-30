@@ -18,11 +18,14 @@ const {
   exploreMapUrl,
   changeExploreFilter,
   selectMapEvent,
-  markerRadius,
   analysisRows,
 } = await server.ssrLoadModule('/src/lib/explore.ts');
 const { EventCard } = await server.ssrLoadModule('/src/components/event-card.tsx');
 const { EventSidebar } = await server.ssrLoadModule('/src/components/event-sidebar.tsx');
+const { createEventIndex, eventMarkers, eventBounds, MAP_MAX_ZOOM } = await server.ssrLoadModule(
+  '/src/lib/event-clusters.ts',
+);
+const { EventClusterLayer } = await server.ssrLoadModule('/src/components/event-cluster-layer.ts');
 
 const event = {
   id: '1:corr:nepal/flood',
@@ -35,6 +38,7 @@ const event = {
   analyses: [
     {
       id: 'analysis-1',
+      notebook: 'impact',
       title: 'Impact estimate',
       purpose: 'Post-disaster impact',
       created_at: '2026-08-26T00:00:00Z',
@@ -195,9 +199,15 @@ const rerun = (id, createdAt, title = 'Post-disaster impact \u00b7 Nepal', extra
   id,
   title,
   purpose: 'Post-disaster impact',
+  notebook: 'impact',
   created_at: createdAt,
   viewer_url: `/runs/${id}/view/`,
-  area: { name: title.split(' \u00b7 ')[1], level: 1, level_label: 'Admin 1' },
+  area: {
+    id: title.endsWith('Central') ? 2 : 1,
+    name: title.split(' \u00b7 ')[1],
+    level: 1,
+    level_label: 'Admin 1',
+  },
   template_version: 1,
   summary: '',
   parameters: [],
@@ -225,13 +235,58 @@ test('re-runs on the same day add the time', () => {
   assert.notEqual(rows[0].title, rows[1].title);
 });
 
+test('same-minute and same-second runs retain distinct visible labels', () => {
+  const rows = analysisRows([
+    rerun('a', '2026-09-02T14:24:01Z'),
+    rerun('b', '2026-09-02T14:24:45Z'),
+    rerun('c', '2026-09-02T14:24:45.100Z'),
+  ]);
+  assert.equal(new Set(rows.map((row) => row.title)).size, 3);
+  assert.match(rows[1].title, /#1$/);
+  assert.match(rows[2].title, /#2$/);
+});
+
+test('repeated custom titles retain the area when the date becomes the visible title', () => {
+  const area = { id: 1, name: 'Nepal', level: 0, level_label: 'Country' };
+  const rows = analysisRows([
+    rerun('a', '2026-09-02T14:24:01Z', 'Nepal baseline', { area }),
+    rerun('b', '2026-09-03T14:24:45Z', 'Nepal baseline', { area }),
+  ]);
+  assert.match(rows[0].title, /^Run /);
+  assert.equal(rows[0].detail, 'Nepal');
+  assert.equal(rows[1].detail, 'Nepal');
+});
+
+test('matching notebook titles cannot merge different notebooks or their version comparisons', () => {
+  const rows = analysisRows([
+    rerun('a', '2026-09-02T14:24:01Z', undefined, { notebook: 'impact-a', template_version: 1 }),
+    rerun('b', '2026-09-03T14:24:45Z', undefined, { notebook: 'impact-b', template_version: 4 }),
+  ]);
+  assert.equal(rows[0].title, 'Post-disaster impact');
+  assert.equal(rows[0].differences, '');
+  assert.equal(rows[1].differences, '');
+  assert.match(rows[0].detail, /Notebook: impact-a/);
+  assert.match(rows[1].detail, /Notebook: impact-b/);
+});
+
+test('different notebooks sharing a custom run title remain identified', () => {
+  const rows = analysisRows([
+    rerun('a', '2026-09-02T14:24:01Z', 'Baseline'),
+    rerun('b', '2026-09-03T14:24:45Z', 'Baseline', { notebook: 'response', purpose: 'Response' }),
+  ]);
+  assert.equal(rows[0].title, 'Baseline');
+  assert.equal(rows[1].title, 'Baseline');
+  assert.match(rows[0].detail, /Post-disaster impact/);
+  assert.match(rows[1].detail, /Response/);
+});
+
 test('analyses of different areas keep their title and add the run date below', () => {
   const rows = analysisRows([
     rerun('b', '2026-09-02T14:24:00Z'),
     rerun('a', '2026-09-02T14:21:00Z', 'Post-disaster impact \u00b7 Central'),
   ]);
   assert.equal(rows[0].title, 'Post-disaster impact');
-  assert.match(rows[0].detail, /^Nepal \u00b7 Admin 1 \u00b7 Run /);
+  assert.match(rows[0].detail, /^Nepal \/ Admin 1 \/ Run /);
   assert.doesNotMatch(rows[0].detail, /UTC/);
   assert.equal(rows[0].context, '');
 });
@@ -259,7 +314,11 @@ test('different notebooks are not compared with each other', () => {
     rerun('b', '2026-09-03T10:00:00Z', undefined, {
       parameters: [{ name: 'top', label: 'Top areas', value: '10' }],
     }),
-    rerun('a', '2026-09-02T10:00:00Z', undefined, { purpose: 'Response', template_version: 4 }),
+    rerun('a', '2026-09-02T10:00:00Z', undefined, {
+      notebook: 'response',
+      purpose: 'Response',
+      template_version: 4,
+    }),
   ]);
   assert.deepEqual(
     rows.map((row) => row.differences),
@@ -338,11 +397,124 @@ test('marker selection navigates pages and preserves independently expanded card
   assert.deepEqual(repeated.getAll('expanded'), ['first', 'other']);
 });
 
-test('marker sizes increase with count within a bounded clickable range', () => {
-  assert.ok(markerRadius(1) >= 8);
-  assert.ok(markerRadius(5) > markerRadius(1));
-  assert.ok(markerRadius(100000) <= 22);
-  assert.ok(Number.isFinite(markerRadius(-1)));
+test('nearby events cluster by zoom, with event counts separate from analysis totals', () => {
+  const events = [
+    { id: 'a', title: 'A', position: [0, 0], analysis_count: 7, page: 1 },
+    { id: 'b', title: 'B', position: [0.1, 0.1], analysis_count: 3, page: 2 },
+    { id: 'c', title: 'C', position: [100, 30], analysis_count: 1, page: 3 },
+    { id: 'missing', title: 'No geometry', position: null, analysis_count: 8, page: 4 },
+  ];
+  const index = createEventIndex(events);
+  const markers = eventMarkers(index, 0);
+  const cluster = markers.find((marker) => marker.clusterId !== null);
+
+  assert.equal(markers.length, 2);
+  assert.equal(cluster.eventCount, 2);
+  assert.equal(cluster.analysisCount, 10);
+  assert.equal(cluster.event, null);
+  assert.deepEqual(
+    new Set(index.getLeaves(cluster.clusterId, Infinity).map((point) => point.properties.id)),
+    new Set(['a', 'b']),
+  );
+  const expanded = eventMarkers(index, index.getClusterExpansionZoom(cluster.clusterId));
+  assert.equal(expanded.length, 3);
+  assert.deepEqual(new Set(expanded.map((marker) => marker.event.id)), new Set(['a', 'b', 'c']));
+  assert.equal(expanded.find((marker) => marker.id === 'b').event.page, 2);
+  assert.equal(events[0].analysis_count, 7);
+});
+
+test('fit bounds use the short interval across the date line and handle missing results', () => {
+  const bounds = eventBounds([{ position: [179, -10] }, { position: [-179, 20] }]);
+  assert.deepEqual(bounds, [
+    [179, -10],
+    [181, 20],
+  ]);
+  assert.deepEqual(eventBounds([{ position: [85, 28] }]), [
+    [85, 28],
+    [85, 28],
+  ]);
+  assert.equal(eventBounds([]), null);
+});
+
+test('large result sets fit without exceeding JavaScript argument limits', () => {
+  const events = Array.from({ length: 150000 }, (_, index) => ({
+    position: [84 + index / 150000, 28],
+  }));
+  const bounds = eventBounds(events);
+  assert.equal(bounds[0][0], 84);
+  assert.ok(bounds[1][0] < 85);
+  assert.equal(bounds[0][1], 28);
+});
+
+test('sidebar hover and selection highlight the containing cluster without losing membership', () => {
+  const events = [
+    { id: 'a', title: 'A', position: [0, 0], analysis_count: 1, page: 1 },
+    { id: 'b', title: 'B', position: [0.1, 0.1], analysis_count: 1, page: 1 },
+  ];
+  const index = createEventIndex(events);
+  assert.equal(eventMarkers(index, 0)[0].highlighted, false);
+  assert.equal(eventMarkers(index, 0, 'a')[0].highlighted, true);
+  assert.equal(eventMarkers(index, 0, null, 'b')[0].highlighted, true);
+  assert.equal(eventMarkers(index, 0)[0].eventCount, 2);
+});
+
+test('composite layer clicks dispatch clusters and individual events to the right handlers', () => {
+  const events = [
+    { id: 'a', title: 'A', catalog: 'first', position: [0, 0], analysis_count: 1, page: 1 },
+    { id: 'b', title: 'B', catalog: 'second', position: [0.1, 0.1], analysis_count: 1, page: 2 },
+  ];
+  const index = createEventIndex(events);
+  const [cluster] = eventMarkers(index, 0);
+  const selections = [];
+  const groups = [];
+  const layer = new EventClusterLayer({
+    id: 'test-events',
+    data: events,
+    pickable: true,
+    selected: null,
+    hovered: null,
+    onSelectEvent: (event) => selections.push(event),
+    onSelectCluster: (marker, source) => groups.push({ marker, source }),
+  });
+  layer.state = { index, markers: [cluster], zoom: 0 };
+  assert.equal(layer.onClick({ object: cluster }), true);
+  assert.equal(groups[0].marker, cluster);
+  assert.equal(groups[0].source, index);
+  assert.equal(selections.length, 0);
+  const [single] = eventMarkers(index, MAP_MAX_ZOOM);
+  assert.equal(layer.onClick({ object: single }), true);
+  assert.equal(selections[0], single.event);
+  assert.equal(layer.onClick({}), false);
+});
+
+test('coincident events remain an expandable group at the maximum map zoom', () => {
+  const events = ['a', 'b'].map((id) => ({
+    id,
+    title: id,
+    position: [85, 28],
+    analysis_count: 1,
+    page: 1,
+  }));
+  const index = createEventIndex(events);
+  const [marker] = eventMarkers(index, MAP_MAX_ZOOM);
+  assert.equal(marker.eventCount, 2);
+  assert.ok(index.getClusterExpansionZoom(marker.clusterId) > MAP_MAX_ZOOM);
+  assert.deepEqual(
+    new Set(index.getLeaves(marker.clusterId, 50).map((point) => point.properties.id)),
+    new Set(['a', 'b']),
+  );
+  assert.deepEqual(eventMarkers(createEventIndex([]), 0), []);
+});
+
+test('switching catalogs clears the previous event selection and page', () => {
+  const params = changeExploreFilter(
+    new URLSearchParams('catalog=first&page=2&selected=e'),
+    'catalog',
+    'second',
+  );
+  assert.equal(params.get('catalog'), 'second');
+  assert.equal(params.has('page'), false);
+  assert.equal(params.has('selected'), false);
 });
 
 test('selected event cards are focusable and visibly identified', () => {
