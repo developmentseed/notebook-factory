@@ -89,6 +89,25 @@ export interface AnalysisRow {
   context: string;
 }
 
+/** Reuse UTC formatters so long event cards do not construct one formatter per run. */
+const DATE_FORMATTER = new Intl.DateTimeFormat(undefined, {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+  timeZone: 'UTC',
+});
+const TIME_FORMATTER = new Intl.DateTimeFormat(undefined, {
+  hour: '2-digit',
+  minute: '2-digit',
+  timeZone: 'UTC',
+});
+const SECOND_FORMATTER = new Intl.DateTimeFormat(undefined, {
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  timeZone: 'UTC',
+});
+
 /**
  * Format a timestamp as a short calendar date in UTC, in the visitor's locale.
  *
@@ -96,84 +115,122 @@ export interface AnalysisRow {
  * @returns Day, abbreviated month and year.
  */
 export function formatDate(value: string): string {
-  return new Date(value).toLocaleDateString(undefined, {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-    timeZone: 'UTC',
-  });
+  return DATE_FORMATTER.format(new Date(value));
+}
+
+/** Accumulated run settings for one notebook, without repeated scans of its peer runs. */
+interface NotebookComparison {
+  count: number;
+  versions: Set<number | null>;
+  parameters: Map<string, { count: number; values: Set<string> }>;
 }
 
 /**
- * List what sets one run apart from the other runs of its notebook on the same card.
- * Settings shared by all of them are left out, since they do not help to choose between runs.
- *
- * @param analysis - The run being described.
- * @param analyses - Every analysis on the card, including this one.
- * @returns Differing parameters as "label: value", then the version if versions differ.
- */
-function runDifferences(analysis: EventAnalysis, analyses: EventAnalysis[]): string {
-  const peers = analyses.filter((peer) => peer.purpose === analysis.purpose);
-  const parts = analysis.parameters
-    .filter((parameter) => {
-      const values = peers.map(
-        (peer) => peer.parameters.find((other) => other.name === parameter.name)?.value,
-      );
-
-      return new Set(values).size > 1;
-    })
-    .map((parameter) => `${parameter.label}: ${parameter.value}`);
-  const versions = new Set(peers.map((peer) => peer.template_version));
-
-  if (versions.size > 1 && analysis.template_version !== null)
-    parts.push(`Version ${analysis.template_version}`);
-
-  return parts.join('; ');
-}
-
-/**
- * Describe each analysis so that re-runs can be told apart.
- * When every row has the same notebook and area, the run date leads, because the notebook is
- * already named on the card. The time is added only for matching rows that ran on the same day.
- * Admin levels appear only when the card's analyses cover different areas.
+ * Describe analysis links using stable notebook and area identities.
+ * Compare parameters once per notebook, then reuse those comparisons for each row. Repeated
+ * runs retain their area when the date replaces the title. Same-minute runs include seconds;
+ * same-second runs receive an ordinal in the backend's stable display order.
  *
  * @param analyses - One event's published analyses, in display order.
- * @returns Link text for each analysis, keeping the given order.
+ * @returns Distinguishable link labels and differing settings, keeping the given order.
  */
 export function analysisRows(analyses: EventAnalysis[]): AnalysisRow[] {
+  const comparisons = new Map<string, NotebookComparison>();
+  const notebooksByTitle = new Map<string, Set<string>>();
+  const days = new Map<string, number>();
+  const minutes = new Map<string, number>();
+  const seconds = new Map<string, number>();
+  const ordinals = new Map<string, number>();
   const rows = analyses.map((analysis) => {
+    const notebook = analysis.notebook ?? `upload:${analysis.id}`;
     const text = analysisText(analysis);
-    const area = analysis.area?.name ?? '';
-    // Custom titles carry no area suffix, so take the area from the API unless the title names it.
-    const location = text.location || (text.title.includes(area) ? '' : area);
-    const label = { title: text.title, location };
+    const location = text.location || analysis.area?.name || '';
+    const subject = JSON.stringify([
+      analysis.notebook ?? 'uploaded',
+      text.title,
+      analysis.area?.id ?? location,
+    ]);
+    const timestamp = new Date(analysis.created_at).getTime();
     const day = formatDate(analysis.created_at);
-    const subject = JSON.stringify([label.title, label.location]);
+    const dayKey = JSON.stringify([subject, day]);
+    const minuteKey = JSON.stringify([subject, Math.floor(timestamp / 60000)]);
+    const secondKey = JSON.stringify([subject, Math.floor(timestamp / 1000)]);
+    const comparison = comparisons.get(notebook) ?? {
+      count: 0,
+      versions: new Set<number | null>(),
+      parameters: new Map<string, { count: number; values: Set<string> }>(),
+    };
+    const titleNotebooks = notebooksByTitle.get(analysis.purpose) ?? new Set<string>();
 
-    return { analysis, label, day, subject };
+    titleNotebooks.add(notebook);
+    notebooksByTitle.set(analysis.purpose, titleNotebooks);
+    comparison.count += 1;
+    comparison.versions.add(analysis.template_version);
+
+    for (const parameter of analysis.parameters) {
+      const values = comparison.parameters.get(parameter.name) ?? {
+        count: 0,
+        values: new Set<string>(),
+      };
+
+      values.count += 1;
+      values.values.add(parameter.value);
+      comparison.parameters.set(parameter.name, values);
+    }
+
+    comparisons.set(notebook, comparison);
+    days.set(dayKey, (days.get(dayKey) ?? 0) + 1);
+    minutes.set(minuteKey, (minutes.get(minuteKey) ?? 0) + 1);
+    seconds.set(secondKey, (seconds.get(secondKey) ?? 0) + 1);
+
+    return { analysis, notebook, text, location, subject, day, dayKey, minuteKey, secondKey };
   });
   const repeated = rows.length > 1 && new Set(rows.map((row) => row.subject)).size === 1;
-  const areas = new Set(analyses.map(({ area }) => JSON.stringify([area?.name, area?.level])));
+  const areas = new Set(analyses.map(({ area }) => area?.id ?? null));
 
-  return rows.map(({ analysis, label, day, subject }) => {
-    const sharesDay = rows.filter((row) => row.subject === subject && row.day === day).length > 1;
-    const time = new Date(analysis.created_at).toLocaleTimeString(undefined, {
-      hour: '2-digit',
-      minute: '2-digit',
-      timeZone: 'UTC',
-    });
-    const run = `Run ${day}${sharesDay ? `, ${time} UTC` : ''}`;
+  return rows.map(({ analysis, notebook, text, location, day, dayKey, minuteKey, secondKey }) => {
+    const sharesDay = (days.get(dayKey) ?? 0) > 1;
+    const sharesMinute = (minutes.get(minuteKey) ?? 0) > 1;
+    const sharesSecond = (seconds.get(secondKey) ?? 0) > 1;
+    const time = sharesDay
+      ? (sharesMinute ? SECOND_FORMATTER : TIME_FORMATTER).format(new Date(analysis.created_at))
+      : '';
+    const ordinal = (ordinals.get(secondKey) ?? 0) + 1;
+    const run = `Run ${day}${sharesDay ? `, ${time} UTC` : ''}${sharesSecond ? ` #${ordinal}` : ''}`;
+    const comparison = comparisons.get(notebook)!;
+    const differences = analysis.parameters
+      .filter((parameter) => {
+        const values = comparison.parameters.get(parameter.name)!;
+
+        return values.count < comparison.count || values.values.size > 1;
+      })
+      .map((parameter) => `${parameter.label}: ${parameter.value}`);
+
+    ordinals.set(secondKey, ordinal);
+
+    if (comparison.versions.size > 1 && analysis.template_version !== null)
+      differences.push(`Version ${analysis.template_version}`);
+
     const level = areas.size > 1 ? analysis.area?.level_label : '';
-    const detail = [label.location, level, repeated ? '' : run].filter(Boolean).join(' \u00b7 ');
+    const duplicateNotebookTitle =
+      analysis.notebook !== null && (notebooksByTitle.get(analysis.purpose)?.size ?? 0) > 1;
+    const notebookLabel = duplicateNotebookTitle
+      ? `Notebook: ${analysis.notebook ?? 'Uploaded analysis'}`
+      : !repeated && text.title !== analysis.purpose
+        ? analysis.purpose
+        : '';
+    const detail = [location, level, notebookLabel, repeated ? '' : run]
+      .filter(Boolean)
+      .join(' / ');
 
     return {
       id: analysis.id,
       href: analysis.viewer_url,
-      title: repeated ? run : label.title,
+      title: repeated ? run : text.title,
       detail,
-      differences: runDifferences(analysis, analyses),
+      differences: differences.join('; '),
       summary: analysis.summary,
-      context: repeated ? label.title : '',
+      context: repeated ? analysis.purpose : '',
     };
   });
 }
@@ -244,14 +301,4 @@ export function selectMapEvent(
   else next.set('page', String(event.page));
 
   return next;
-}
-
-/**
- * Scale circle area with the matching analysis count while retaining a usable click target.
- *
- * @param count - Number of matching analyses for an event.
- * @returns Marker radius in CSS pixels, bounded for readability at every zoom level.
- */
-export function markerRadius(count: number): number {
-  return Math.min(22, 6 + Math.sqrt(Math.max(0, count)) * 3);
 }
