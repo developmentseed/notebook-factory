@@ -32,6 +32,7 @@ export interface EventHazard {
 
 /** The administrative area an analysis covers. */
 export interface AnalysisArea {
+  id: number;
   name: string;
   level: number;
   level_label: string;
@@ -47,6 +48,7 @@ export interface AnalysisParameter {
 /** A published analysis belonging to a filtered Montandon event card. */
 export interface EventAnalysis {
   id: string;
+  notebook: string | null;
   title: string;
   purpose: string;
   created_at: string;
@@ -94,9 +96,10 @@ export async function getJson<T>(url: string, signal: AbortSignal): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-/** Registered filter options and the single Montandon source used by Explore. */
+/** Registered choices and active Montandon catalogs available to Explore. */
 export interface ExploreOptions {
   catalog: { slug: string; name: string } | null;
+  catalogs: { slug: string; name: string }[];
   countries: { iso3: string; name: string }[];
   hazards: { key: string; label: string }[];
   templates: { slug: string; title: string }[];
@@ -106,6 +109,7 @@ export interface ExploreOptions {
 export interface MapEvent {
   id: string;
   title: string;
+  catalog: string;
   position: [number, number] | null;
   analysis_count: number;
   page: number;
