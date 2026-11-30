@@ -1,4 +1,4 @@
-import { Heading, Text } from '@radix-ui/themes';
+import { Heading } from '@radix-ui/themes';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import type { ExploreEventsPage, ExploreMapData, ExploreOptions, MapEvent } from '../lib/api';
@@ -20,7 +20,7 @@ const ExploreMap = lazy(() =>
 );
 
 /**
- * Load registered choices and active Montandon catalogs before requesting map and cards.
+ * Load registered choices and active STAC catalogs before requesting map and cards.
  *
  * @returns The Explore workspace or a useful configuration/loading error.
  */
@@ -41,17 +41,6 @@ export function Explore() {
       </div>
     );
 
-  if (!options.data.catalogs.length)
-    return (
-      <div className='event-state'>
-        <Heading as='h1' size='5'>
-          Explore analyses
-        </Heading>
-        <Text as='p'>No active Montandon catalogs are available.</Text>
-        <a href='/explore'>Reset Explore</a>
-      </div>
-    );
-
   return <ExploreWorkspace options={options.data} />;
 }
 
@@ -59,7 +48,7 @@ export function Explore() {
  * Keep map markers, filters, search, card expansion and pagination on the same route state.
  *
  * @param props - Registered controls and active catalog choices.
- * @param props.options - Django-provided choices, including all active Montandon sources.
+ * @param props.options - Django-provided choices, including all active STAC sources.
  * @returns A scrolling column of filters and event cards beside the filtered map.
  */
 function ExploreWorkspace({ options }: { options: ExploreOptions }) {
@@ -155,7 +144,7 @@ function ExploreWorkspace({ options }: { options: ExploreOptions }) {
         <aside
           className='event-sidebar'
           aria-labelledby={cardData ? 'events-heading' : undefined}
-          aria-label={!cardData ? 'Event analyses' : undefined}
+          aria-label={!cardData ? 'Analysis results' : undefined}
           aria-busy={cards.status === 'loading'}
         >
           {cards.status === 'loading' && !cardData ? (

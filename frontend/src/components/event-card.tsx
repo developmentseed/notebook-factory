@@ -68,7 +68,7 @@ export function EventCard({
               {event.title}
             </Heading>
             <Text as='p' size='1' color='gray' className='event-catalog'>
-              Catalog: {event.catalog}
+              {event.catalog ? `Catalog: ${event.catalog}` : 'No catalog'}
             </Text>
             <ul className='event-purposes' aria-label='Notebooks'>
               {event.purposes.map((purpose) => (

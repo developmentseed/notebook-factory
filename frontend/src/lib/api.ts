@@ -45,7 +45,7 @@ export interface AnalysisParameter {
   value: string;
 }
 
-/** A published analysis belonging to a filtered Montandon event card. */
+/** A published analysis belonging to a filtered Explore result. */
 export interface EventAnalysis {
   id: string;
   notebook: string | null;
@@ -59,20 +59,36 @@ export interface EventAnalysis {
   parameters: AnalysisParameter[];
 }
 
-/** Catalog-scoped event identity, metadata, and all matching published analyses. */
-export interface ExploreEvent {
+/** Display metadata shared by event groups and standalone published analyses. */
+interface ExploreResultFields {
   id: string;
   title: string;
-  catalog: string;
   date: string | null;
   purposes: string[];
   hazards: EventHazard[];
   analysis_count: number;
+}
+
+/** An actual catalog event and the published analyses linked to it. */
+export interface ExploreEvent extends ExploreResultFields {
+  kind: 'event';
+  catalog: string;
   analyses: EventAnalysis[];
 }
 
-/** An event page plus the total number of matching analyses across every page. */
-export interface ExploreEventsPage extends Paginated<ExploreEvent> {
+/** Exactly one published run or upload that has no resolved event. */
+export interface StandaloneAnalysis extends ExploreResultFields {
+  kind: 'analysis';
+  catalog: string | null;
+  analysis_count: 1;
+  analyses: [EventAnalysis];
+}
+
+/** A sidebar result whose discriminator determines the appropriate card and interactions. */
+export type ExploreResult = ExploreEvent | StandaloneAnalysis;
+
+/** A result page plus the total number of matching analyses across every page. */
+export interface ExploreEventsPage extends Paginated<ExploreResult> {
   analysis_count: number;
 }
 
@@ -96,7 +112,7 @@ export async function getJson<T>(url: string, signal: AbortSignal): Promise<T> {
   return response.json() as Promise<T>;
 }
 
-/** Registered choices and active Montandon catalogs available to Explore. */
+/** Registered choices and active STAC catalogs available to Explore. */
 export interface ExploreOptions {
   catalog: { slug: string; name: string } | null;
   catalogs: { slug: string; name: string }[];
@@ -105,17 +121,19 @@ export interface ExploreOptions {
   templates: { slug: string; title: string }[];
 }
 
-/** A matching event's optional map position and its sidebar page. */
+/** A result's actual kind, optional location source and matching sidebar page. */
 export interface MapEvent {
   id: string;
+  kind: 'event' | 'analysis';
+  position_source: 'event' | 'analysis_area' | 'stac_item' | null;
   title: string;
-  catalog: string;
+  catalog: string | null;
   position: [number, number] | null;
   analysis_count: number;
   page: number;
 }
 
-/** All matching events across sidebar pages, including events without stored locations. */
+/** All matching results across sidebar pages, including analyses without stored locations. */
 export interface ExploreMapData {
   count: number;
   analysis_count: number;

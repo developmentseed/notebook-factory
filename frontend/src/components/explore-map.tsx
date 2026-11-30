@@ -37,7 +37,7 @@ interface ExploreMapProps {
  * the observer, map, worker resources and overlay when the Explore route unmounts.
  *
  * @param props - Matching events and selection state from the shared Explore URL.
- * @param props.events - Every matching event, across all sidebar pages.
+ * @param props.events - Every matching event group or standalone analysis, across all sidebar pages.
  * @param props.selected - Event whose circle and sidebar card should be emphasized.
  * @param props.hovered - Sidebar event temporarily emphasized without changing URL selection.
  * @param props.loading - Whether a new filter result is being requested.
@@ -106,16 +106,22 @@ export function ExploreMap({
 
             const count = marker.event
               ? `${marker.analysisCount} ${marker.analysisCount === 1 ? 'analysis' : 'analyses'}`
-              : `${marker.eventCount} events`;
+              : marker.eventCount === marker.resultCount
+                ? `${marker.resultCount} events`
+                : marker.eventCount === 0
+                  ? `${marker.resultCount} analyses`
+                  : `${marker.resultCount} results\n${marker.eventCount} events and ${marker.resultCount - marker.eventCount} standalone analyses`;
             const action = marker.event
-              ? 'Click to view analyses'
+              ? marker.event.kind === 'analysis'
+                ? 'Select to view analysis'
+                : 'Select to view analyses'
               : (marker.expansionZoom ?? 0) > MAP_MAX_ZOOM
-                ? 'Click to choose an event'
-                : 'Click to zoom in';
+                ? 'Select to choose a result'
+                : 'Select to zoom in';
 
             return {
               text: marker.event
-                ? `${marker.event.title}\n${count}\nCatalog: ${marker.event.catalog}\n${action}`
+                ? `${marker.event.title}\n${count}\nCatalog: ${marker.event.catalog ?? 'No catalog'}\n${marker.event.position_source === 'analysis_area' ? 'Analysis area (approximate)\n' : ''}${action}`
                 : `${count}\n${action}`,
               style: {
                 maxWidth: '260px',
@@ -131,7 +137,7 @@ export function ExploreMap({
           /** Report renderer failures while keeping the independently loaded event list usable. */
           onError: () => {
             setError(
-              'Event markers could not be drawn. All results are available in the event list.',
+              'Event markers could not be drawn. All results are available in the result list.',
             );
           },
         });
@@ -146,7 +152,7 @@ export function ExploreMap({
         });
 
         instance.on('error', () =>
-          setError('The basemap could not load. You can still browse the event list.'),
+          setError('The basemap could not load. You can still browse the result list.'),
         );
 
         instance.on('zoomend', () => {
@@ -157,7 +163,7 @@ export function ExploreMap({
           .getCanvas()
           .setAttribute(
             'aria-label',
-            'World map of events with published analyses. Use the event list for keyboard access to results.',
+            'World map of published analysis results. Use the result list for keyboard access.',
           );
 
         observer = new ResizeObserver(() => instance.resize());
@@ -166,7 +172,7 @@ export function ExploreMap({
       .catch(() => {
         if (!disposed)
           setError(
-            'The map is unavailable in this browser. All results are available in the event list.',
+            'The map is unavailable in this browser. All results are available in the result list.',
           );
       });
 
@@ -225,7 +231,7 @@ export function ExploreMap({
     overlay.current?.setProps({ layers });
   }, [events, selected, hovered, onSelect, loading]);
 
-  /** Zoom to the matching event locations without changing their filters or selected card. */
+  /** Fit all matching result locations without changing filters or the selected card. */
   function fitEvents() {
     const bounds = eventBounds(located);
     const instance = map.current;
@@ -274,7 +280,11 @@ export function ExploreMap({
   }, [pickedGroupId, pickedGroupPage]);
 
   return (
-    <div className='explore-map' aria-label='Event map' aria-busy={loading || (!ready && !error)}>
+    <div
+      className='explore-map'
+      aria-label='Analysis map'
+      aria-busy={loading || (!ready && !error)}
+    >
       <div className='explore-map-viewport'>
         <div ref={container} className='explore-map-canvas' />
         <MapControls
@@ -308,7 +318,7 @@ export function ExploreMap({
             ref={eventPicker}
             tabIndex={-1}
             className='map-event-picker'
-            aria-label='Events at this location'
+            aria-label='Results at this location'
             onKeyDown={(event) => {
               if (event.key === 'Escape') {
                 event.preventDefault();
@@ -319,7 +329,7 @@ export function ExploreMap({
           >
             <div className='map-event-picker-heading'>
               <Text as='p' size='2' weight='medium'>
-                {pickedGroup.marker.eventCount} overlapping events
+                {pickedGroup.marker.resultCount} overlapping results
               </Text>
               <Button size='1' variant='ghost' onClick={closePicker}>
                 Close
@@ -338,14 +348,14 @@ export function ExploreMap({
                   >
                     <span>{event.title}</span>
                     <Text as='span' size='1' color='gray'>
-                      Catalog: {event.catalog}
+                      {event.catalog ? `Catalog: ${event.catalog}` : 'No catalog'}
                     </Text>
                   </Button>
                 </li>
               ))}
             </ul>
-            {pickedGroup.marker.eventCount > 20 ? (
-              <nav className='map-event-picker-pagination' aria-label='Overlapping event pages'>
+            {pickedGroup.marker.resultCount > 20 ? (
+              <nav className='map-event-picker-pagination' aria-label='Overlapping result pages'>
                 <Button
                   size='1'
                   variant='soft'
@@ -356,12 +366,12 @@ export function ExploreMap({
                 </Button>
                 <Text size='1' color='gray' role='status'>
                   {pickedGroup.page * 20 + 1}–{pickedGroup.page * 20 + pickerEvents.length} of{' '}
-                  {pickedGroup.marker.eventCount}
+                  {pickedGroup.marker.resultCount}
                 </Text>
                 <Button
                   size='1'
                   variant='soft'
-                  disabled={(pickedGroup.page + 1) * 20 >= pickedGroup.marker.eventCount}
+                  disabled={(pickedGroup.page + 1) * 20 >= pickedGroup.marker.resultCount}
                   onClick={() => setCoincident({ ...pickedGroup, page: pickedGroup.page + 1 })}
                 >
                   Next
@@ -376,7 +386,7 @@ export function ExploreMap({
         <Text as='p' size='1' className='map-location-note'>
           Locations may be approximate.
           {unlocated
-            ? ` ${unlocated} ${unlocated === 1 ? 'event has' : 'events have'} no map location.`
+            ? ` ${unlocated} ${unlocated === 1 ? 'result has' : 'results have'} no map location.`
             : ''}
         </Text>
       </div>

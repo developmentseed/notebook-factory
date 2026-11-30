@@ -110,7 +110,7 @@ export class EventClusterLayer extends CompositeLayer<EventClusterLayerProps> {
          * @returns Circle radius in CSS pixels.
          */
         getRadius: (marker) =>
-          (marker.event ? 10 : Math.min(34, 19 + Math.log2(marker.eventCount) * 2)) +
+          (marker.event ? 10 : Math.min(34, 19 + Math.log2(marker.resultCount) * 2)) +
           (marker.highlighted ? 2 : 0),
         /**
          * Darken selected or hovered events and their containing group.
@@ -143,7 +143,7 @@ export class EventClusterLayer extends CompositeLayer<EventClusterLayerProps> {
          * @param marker - Event or grouped marker being drawn.
          * @returns The complete event count.
          */
-        getText: (marker) => String(marker.eventCount),
+        getText: (marker) => String(marker.resultCount),
         getColor: [255, 255, 255, 255],
         getSize: 14,
         fontFamily: 'system-ui, sans-serif',

@@ -5,7 +5,7 @@ import type { EventAnalysis } from './api';
  * Expansion state stays in the browser URL and never triggers a data request.
  *
  * @param params - Current Explore query parameters, including repeated facet values.
- * @returns The event-card endpoint with only its supported filter parameters.
+ * @returns Backend filters, including custom facets, without UI state or renderer overrides.
  */
 export function exploreEventsUrl(params: URLSearchParams): string {
   const query = new URLSearchParams();
@@ -14,22 +14,12 @@ export function exploreEventsUrl(params: URLSearchParams): string {
     purpose: 'notebook',
     template: 'notebook',
   };
-  const supported = new Set([
-    'country',
-    'hazard',
-    'use_case',
-    'notebook',
-    'catalog',
-    'search',
-    'since',
-    'until',
-    'page',
-  ]);
+  const uiState = new Set(['selected', 'expanded', 'format']);
 
   for (const [key, value] of params) {
     const target = aliases[key] ?? key;
 
-    if (supported.has(target) && value.trim()) query.append(target, value);
+    if (!uiState.has(target) && value.trim()) query.append(target, value);
   }
 
   return `/api/runs/events/?${query}`;
@@ -116,6 +106,16 @@ const SECOND_FORMATTER = new Intl.DateTimeFormat(undefined, {
  */
 export function formatDate(value: string): string {
   return DATE_FORMATTER.format(new Date(value));
+}
+
+/**
+ * Show a standalone run's creation date and UTC time, so reruns on one day remain distinguishable.
+ *
+ * @param value - Creation timestamp returned by Django.
+ * @returns A locale-formatted date and time, including seconds and the UTC timezone label.
+ */
+export function formatRunDate(value: string): string {
+  return `${formatDate(value)} / ${SECOND_FORMATTER.format(new Date(value))} UTC`;
 }
 
 /** Accumulated run settings for one notebook, without repeated scans of its peer runs. */
@@ -285,17 +285,19 @@ export function changeExploreFilter(
  * @param params - Current filters and expanded cards.
  * @param event - Marker identity and one-based sidebar page returned by Django.
  * @param event.id - Catalog-scoped event key.
- * @param event.page - Sidebar page that contains this event.
+ * @param event.page - Sidebar page that contains this result.
+ * @param event.kind - Standalone analysis cards need focus but no event expansion.
  * @returns URL state that expands and selects the marker's corresponding event card.
  */
 export function selectMapEvent(
   params: URLSearchParams,
-  event: { id: string; page: number },
+  event: { id: string; page: number; kind?: 'event' | 'analysis' },
 ): URLSearchParams {
   const next = new URLSearchParams(params);
 
   next.set('selected', event.id);
-  if (!next.getAll('expanded').includes(event.id)) next.append('expanded', event.id);
+  if (event.kind !== 'analysis' && !next.getAll('expanded').includes(event.id))
+    next.append('expanded', event.id);
 
   if (event.page === 1) next.delete('page');
   else next.set('page', String(event.page));

@@ -690,3 +690,20 @@
   padding-block-start: var(--space-2);
   border-block-start: 1px solid var(--gray-6);
 }
+
+.analysis-card-details {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+  margin-block-start: var(--space-3);
+}
+.analysis-card-details p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.standalone-analysis-card .event-date {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}

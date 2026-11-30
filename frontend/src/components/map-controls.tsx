@@ -54,10 +54,10 @@ export function MapControls({
           <MinusIcon width='18' height='18' aria-hidden='true' />
         </IconButton>
       </Tooltip>
-      <Tooltip content='Fit to events' side='left'>
+      <Tooltip content='Fit to results' side='left'>
         <IconButton
           className='map-control-button'
-          aria-label='Fit to events'
+          aria-label='Fit to results'
           disabled={!canFit}
           onClick={onFit}
         >

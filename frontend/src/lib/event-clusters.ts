@@ -1,7 +1,7 @@
 import Supercluster from 'supercluster';
 import type { MapEvent } from './api';
 
-/** An event with stored coordinates that can be included in the spatial index. */
+/** An Explore result with stored coordinates that can be included in the spatial index. */
 export interface LocatedEvent extends MapEvent {
   position: [number, number];
 }
@@ -9,18 +9,20 @@ export interface LocatedEvent extends MapEvent {
 /** Totals accumulated independently of the event count supplied by Supercluster. */
 interface ClusterTotals {
   analysis_count: number;
+  event_count: number;
 }
 
 /** A spatial index rebuilt only when the filtered event data changes. */
 export type EventClusterIndex = Supercluster<LocatedEvent, ClusterTotals>;
 
-/** One rendered circle, representing either one event or a zoom-dependent group. */
+/** One rendered circle, representing one result or a zoom-dependent group. */
 export interface EventMarker {
   id: string;
   position: [number, number];
   event: LocatedEvent | null;
   clusterId: number | null;
   expansionZoom: number | null;
+  resultCount: number;
   eventCount: number;
   analysisCount: number;
   highlighted: boolean;
@@ -88,7 +90,10 @@ export function createEventIndex(events: MapEvent[]): EventClusterIndex {
      * @param event - Event supplied by the backend.
      * @returns A fresh accumulator, so aggregation cannot mutate source events.
      */
-    map: (event) => ({ analysis_count: event.analysis_count }),
+    map: (event) => ({
+      analysis_count: event.analysis_count,
+      event_count: event.kind === 'analysis' ? 0 : 1,
+    }),
     /**
      * Sum analysis links across member events. A shared analysis can belong to several events.
      *
@@ -97,6 +102,7 @@ export function createEventIndex(events: MapEvent[]): EventClusterIndex {
      */
     reduce: (total, other) => {
       total.analysis_count += other.analysis_count;
+      total.event_count += other.event_count;
     },
   });
 
@@ -146,7 +152,8 @@ export function eventMarkers(
           clusterId: properties.cluster_id,
           expansionZoom: index.getClusterExpansionZoom(properties.cluster_id),
           event: null,
-          eventCount: properties.point_count,
+          resultCount: properties.point_count,
+          eventCount: properties.event_count,
           analysisCount: properties.analysis_count,
           highlighted,
         };
@@ -160,7 +167,8 @@ export function eventMarkers(
         clusterId: null,
         expansionZoom: null,
         event,
-        eventCount: 1,
+        resultCount: 1,
+        eventCount: event.kind === 'analysis' ? 0 : 1,
         analysisCount: event.analysis_count,
         highlighted: event.id === selected || event.id === hovered,
       };

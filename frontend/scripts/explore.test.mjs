@@ -26,9 +26,11 @@ const { createEventIndex, eventMarkers, eventBounds, MAP_MAX_ZOOM } = await serv
   '/src/lib/event-clusters.ts',
 );
 const { EventClusterLayer } = await server.ssrLoadModule('/src/components/event-cluster-layer.ts');
+const { AnalysisCard } = await server.ssrLoadModule('/src/components/analysis-card.tsx');
 
 const event = {
   id: '1:corr:nepal/flood',
+  kind: 'event',
   title: 'Flood in Nepal 2026',
   catalog: 'montandon',
   date: '2026-08-25T00:00:00Z',
@@ -127,7 +129,7 @@ test('refreshing results retains analysis links but prevents interaction with st
   assert.match(html, /Updating…/);
   assert.match(html, /href="\/runs\/analysis-1\/view\/"/);
   assert.match(html, /class="event-list" inert=""/);
-  assert.match(html, /aria-label="Event pages" inert=""/);
+  assert.match(html, /aria-label="Result pages" inert=""/);
 });
 
 test('missing event dates are explicit instead of displaying an invalid date', () => {
@@ -173,7 +175,7 @@ test('an empty catalog explains event linking and keeps existing analyses discov
       }),
     ),
   );
-  assert.match(html, /No event analyses yet/);
+  assert.match(html, /No published analyses yet/);
   assert.match(html, /Browse all analyses/);
   assert.doesNotMatch(html, /Clear filters/);
 });
@@ -515,6 +517,72 @@ test('switching catalogs clears the previous event selection and page', () => {
   assert.equal(params.get('catalog'), 'second');
   assert.equal(params.has('page'), false);
   assert.equal(params.has('selected'), false);
+});
+
+test('standalone uploads open the viewer directly without pretending to be events', () => {
+  const upload = {
+    ...event,
+    id: 'analysis:upload-1',
+    kind: 'analysis',
+    catalog: null,
+    title: 'Uploaded assessment',
+    analyses: [
+      {
+        ...event.analyses[0],
+        title: 'Uploaded assessment',
+        notebook: null,
+        summary: 'Independent upload',
+      },
+    ],
+  };
+  const html = renderToStaticMarkup(
+    React.createElement(AnalysisCard, { result: upload, selected: true }),
+  );
+  assert.match(html, /No catalog/);
+  assert.match(html, /Uploaded analysis/);
+  assert.match(html, /Independent upload/);
+  assert.match(html, /href="\/runs\/analysis-1\/view\/"/);
+  assert.match(html, /data-selected="true"/);
+  assert.doesNotMatch(html, /Expand|Collapse/);
+});
+
+test('mixed clusters count results without calling standalone analyses events', () => {
+  const index = createEventIndex([
+    { id: 'event', kind: 'event', position: [85, 28], analysis_count: 5, page: 1 },
+    { id: 'analysis', kind: 'analysis', position: [85, 28], analysis_count: 1, page: 2 },
+  ]);
+  const [marker] = eventMarkers(index, 0);
+  assert.equal(marker.resultCount, 2);
+  assert.equal(marker.eventCount, 1);
+  assert.equal(marker.analysisCount, 6);
+});
+
+test('standalone map selection focuses its card without adding event expansion state', () => {
+  const next = selectMapEvent(new URLSearchParams('catalog=~none'), {
+    id: 'analysis:a',
+    page: 2,
+    kind: 'analysis',
+  });
+  assert.equal(next.get('selected'), 'analysis:a');
+  assert.equal(next.get('page'), '2');
+  assert.equal(next.has('expanded'), false);
+});
+
+test('backend filters are retained while UI state and renderer overrides are excluded', () => {
+  const url = new URL(
+    exploreEventsUrl(
+      new URLSearchParams(
+        'trigger=upload&sector=health&status=published&selected=a&expanded=a&format=api',
+      ),
+    ),
+    'http://localhost',
+  );
+  assert.equal(url.searchParams.get('trigger'), 'upload');
+  assert.equal(url.searchParams.get('sector'), 'health');
+  assert.equal(url.searchParams.get('status'), 'published');
+  assert.equal(url.searchParams.has('selected'), false);
+  assert.equal(url.searchParams.has('expanded'), false);
+  assert.equal(url.searchParams.has('format'), false);
 });
 
 test('selected event cards are focusable and visibly identified', () => {

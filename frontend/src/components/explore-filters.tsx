@@ -19,18 +19,19 @@ interface ExploreFiltersProps {
  * @param props.options - Active catalogs and registered Django country, hazard and template choices.
  * @param props.params - Current filter selections.
  * @param props.onChange - Applies a filter to both map and sidebar.
- * @param props.onClear - Resets filters within the current Montandon catalog.
+ * @param props.onClear - Resets filters within the current catalog.
  * @returns Labelled Radix controls and an event-search popover.
  */
 export function ExploreFilters({ options, params, onChange, onClear }: ExploreFiltersProps) {
   const [searchOpen, setSearchOpen] = useState(false);
   const search = params.get('q') || params.get('search') || '';
-  const active = ['country', 'hazard', 'purpose', 'notebook', 'template', 'q', 'search'].some(
-    (key) => params.has(key),
+  const active = [...params].some(
+    ([key, value]) =>
+      !['catalog', 'selected', 'expanded', 'page'].includes(key) && Boolean(value.trim()),
   );
 
   /**
-   * Apply the event query only when the user submits the search form.
+   * Apply the analysis or related-event query only when the user submits the search form.
    *
    * @param event - Browser form submission carrying the search text.
    */
@@ -66,7 +67,8 @@ export function ExploreFilters({ options, params, onChange, onClear }: ExploreFi
             highContrast
             className='explore-select-menu'
           >
-            <Select.Item value='all catalogs'>All Montandon catalogs</Select.Item>
+            <Select.Item value='all catalogs'>All catalogs</Select.Item>
+            <Select.Item value='~none'>No catalog</Select.Item>
             {options.catalogs.map((catalog) => (
               <Select.Item key={catalog.slug} value={catalog.slug}>
                 {catalog.name}
@@ -185,8 +187,8 @@ export function ExploreFilters({ options, params, onChange, onClear }: ExploreFi
               color='gray'
               data-active={Boolean(search)}
               radius='small'
-              aria-label={search ? `Search events: ${search}` : 'Search events'}
-              title='Search events'
+              aria-label={search ? `Search analyses: ${search}` : 'Search analyses'}
+              title='Search analyses'
             >
               <svg
                 width='18'
@@ -204,24 +206,24 @@ export function ExploreFilters({ options, params, onChange, onClear }: ExploreFi
             </IconButton>
           </Popover.Trigger>
           <Popover.Content className='explore-search-popover' align='end' size='2'>
-            <search aria-label='Event search'>
+            <search aria-label='Analysis search'>
               <form action='/explore' method='get' onSubmit={submitSearch}>
                 <Text as='label' htmlFor='explore-query' size='2' weight='medium'>
-                  Search events
+                  Search analyses
                 </Text>
                 <TextField.Root
                   id='explore-query'
                   name='q'
                   type='search'
                   defaultValue={search}
-                  placeholder='Event name or ID…'
+                  placeholder='Analysis title or event ID…'
                   autoComplete='off'
                   autoCapitalize='none'
                   spellCheck={false}
                   enterKeyHint='search'
                 />
                 <Text as='p' size='1' color='gray'>
-                  Search events with published analyses in the selected catalogs.
+                  Search published analyses and their events.
                 </Text>
                 <Button type='submit' size='2' color='gray' highContrast>
                   Search
