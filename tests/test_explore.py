@@ -412,18 +412,23 @@ def test_map_bbox_fallback_handles_antimeridian(client, event, make_run):
     assert client.get(MAP_URL).json()["results"][0]["position"] == [-180, 0]
 
 
-def test_map_uses_one_active_montandon_source(client, event, make_run):
+def test_cards_and_map_use_all_active_montandon_sources_by_default(client, event, make_run):
     make_run(event)
     other_catalog = StacCatalog.objects.create(name="Other", slug="other", profile="montandon")
     other = StacItem.objects.create(catalog=other_catalog, collection="events", item_id="other")
     make_run(other)
-    default = client.get(MAP_URL).json()
-    assert default["count"] == 1 and default["results"][0]["title"] == event.title
-    chosen = client.get(MAP_URL, {"catalog": "other"}).json()
-    assert chosen["count"] == 1 and chosen["results"][0]["title"] == "other"
+    for endpoint in [URL, MAP_URL]:
+        default = client.get(endpoint).json()
+        assert default["count"] == 2
+        assert {row["title"] for row in default["results"]} == {event.title, "other"}
+        chosen = client.get(endpoint, {"catalog": "other"}).json()
+        assert chosen["count"] == 1 and chosen["results"][0]["title"] == "other"
     other_catalog.is_active = False
     other_catalog.save()
-    assert client.get(MAP_URL, {"catalog": "other"}).json()["count"] == 0
+    for endpoint in [URL, MAP_URL]:
+        assert client.get(endpoint, {"catalog": "other"}).json()["count"] == 0
+        assert client.get(endpoint, {"catalog": "missing"}).json()["count"] == 0
+        assert client.get(endpoint).json()["count"] == 1
 
 
 def test_explore_options_reuse_registered_choices_without_credentials(
@@ -433,7 +438,10 @@ def test_explore_options_reuse_registered_choices_without_credentials(
     event.catalog.save()
     response = client.get("/api/runs/explore-options/")
     data = response.json()
-    assert data["catalog"] == {"slug": event.catalog.slug, "name": event.catalog.name}
+    assert data["catalog"] is None
+    assert data["catalogs"] == [{"slug": event.catalog.slug, "name": event.catalog.name}]
+    chosen = client.get("/api/runs/explore-options/", {"catalog": event.catalog.slug}).json()
+    assert chosen["catalog"] == data["catalogs"][0]
     assert {"iso3": "NPL", "name": "Nepal"} in data["countries"]
     assert {"key": "flood", "label": hazards["flood"].label} in data["hazards"]
     assert {"slug": template.slug, "title": template.title} in data["templates"]
@@ -445,7 +453,42 @@ def test_explore_options_and_map_are_empty_without_active_catalog(client, montan
     montandon.is_active = False
     montandon.save()
     assert client.get("/api/runs/explore-options/").json()["catalog"] is None
+    assert client.get("/api/runs/explore-options/").json()["catalogs"] == []
+    assert client.get(URL).json()["count"] == 0
     assert client.get(MAP_URL).json() == {"count": 0, "analysis_count": 0, "results": []}
+
+
+def test_catalog_selection_does_not_reassign_other_catalogs_runs(client, event, make_run):
+    other_catalog = StacCatalog.objects.create(name="Other", slug="other", profile="montandon")
+    other = StacItem.objects.create(
+        catalog=other_catalog,
+        collection=event.collection,
+        item_id=event.item_id,
+        correlation_id=event.correlation_id,
+    )
+    refs = [f"corr:{event.correlation_id}"]
+    first = make_run(event, event_refs=refs)
+    second = make_run(other, event_refs=refs)
+    reference_only = make_run(event_refs=refs)
+    for catalog, own, excluded in [
+        (event.catalog, first, second),
+        (other_catalog, second, first),
+    ]:
+        query = {"catalog": catalog.slug}
+        cards = client.get(URL, query).json()
+        markers = client.get(MAP_URL, query).json()
+        assert cards["count"] == markers["count"] == 1
+        assert cards["analysis_count"] == markers["analysis_count"] == 2
+        ids = {row["id"] for row in cards["results"][0]["analyses"]}
+        assert ids == {str(own.pk), str(reference_only.pk)}
+        assert str(excluded.pk) not in ids
+
+
+def test_catalog_choices_exclude_inactive_and_generic_sources(client, montandon, earth_search):
+    StacCatalog.objects.create(name="Disabled", slug="disabled", profile="montandon", is_active=False)
+    other = StacCatalog.objects.create(name="Other", slug="other", profile="montandon")
+    choices = client.get("/api/runs/explore-options/").json()["catalogs"]
+    assert {choice["slug"] for choice in choices} == {montandon.slug, other.slug}
 
 
 def test_cards_describe_each_analysis_so_reruns_can_be_told_apart(client, event, make_run, template, nepal):
@@ -459,7 +502,8 @@ def test_cards_describe_each_analysis_so_reruns_can_be_told_apart(client, event,
     make_run(event, template_version=version, summary="Second pass", parameters={"threshold": 2})
     row = client.get(URL).json()["results"][0]["analyses"][0]
     area = nepal["a1"]
-    assert row["area"] == {"name": area.name, "level": 1, "level_label": "Admin 1"}
+    assert row["area"] == {"id": area.pk, "name": area.name, "level": 1, "level_label": "Admin 1"}
+    assert row["notebook"] == template.slug
     assert row["template_version"] == 3
     assert row["summary"] == "Second pass"
     assert row["parameters"] == [{"name": "threshold", "label": "Cut-off", "value": "2"}]

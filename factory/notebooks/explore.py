@@ -25,7 +25,7 @@ def _stored_events(catalog=None):
     stored references are used: Explore does not perform geographic matching or contact a catalog.
     Staff SAME verdicts join stored items; DIFFERENT verdicts block both direct and transitive joins.
     """
-    queryset = StacItem.objects.filter(catalog__profile=CatalogProfile.MONTANDON)
+    queryset = StacItem.objects.filter(catalog__profile=CatalogProfile.MONTANDON, catalog__is_active=True)
     if catalog:
         queryset = queryset.filter(catalog__slug=catalog)
     items = list(
@@ -177,7 +177,7 @@ def event_groups(runs, *, catalog=None, search_terms=(), search_fields=()):
         for ref in run["event_refs"]:
             for normalized in event_refs.parse(ref) or [ref]:
                 matches = by_ref.get(normalized, set())
-                if direct:
+                if run["stac_item__catalog_id"] is not None:
                     matches = {
                         key
                         for key in matches
@@ -268,11 +268,14 @@ def analysis_row(run):
     area = run.area
     return {
         "id": run.pk,
+        "notebook": run.notebook.slug if run.notebook else None,
         "title": run.title,
         "purpose": run.notebook.title if run.notebook else "Uploaded analysis",
         "created_at": run.created_at,
         "viewer_url": reverse("web:run-view", args=[run.pk]),
-        "area": {"name": area.name, "level": area.level, "level_label": area.display_level} if area else None,
+        "area": {"id": area.pk, "name": area.name, "level": area.level, "level_label": area.display_level}
+        if area
+        else None,
         "template_version": run.template_version.number if run.template_version else None,
         "summary": run.summary,
         "parameters": run_parameters.display_values(
@@ -287,6 +290,7 @@ def map_events(groups, page_size):
         {
             "id": group["id"],
             "title": group["item"].title or group["item"].item_id,
+            "catalog": group["item"].catalog.slug,
             "position": group["position"],
             "analysis_count": len(group["run_ids"]),
             "page": index // page_size + 1 if page_size else 1,

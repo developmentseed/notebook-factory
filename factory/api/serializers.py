@@ -320,6 +320,7 @@ class ExploreHazardSerializer(serializers.Serializer):
 class ExploreAreaSerializer(serializers.Serializer):
     """The administrative area an analysis covers, without its geometry."""
 
+    id = serializers.IntegerField()
     name = serializers.CharField()
     level = serializers.IntegerField()
     level_label = serializers.CharField()
@@ -337,6 +338,7 @@ class ExploreAnalysisSerializer(serializers.Serializer):
     """A published analysis link inside a filtered Explore event card."""
 
     id = serializers.UUIDField()
+    notebook = serializers.CharField(allow_null=True)
     title = serializers.CharField()
     purpose = serializers.CharField()
     created_at = serializers.DateTimeField()
@@ -365,6 +367,7 @@ class ExploreMapEventSerializer(serializers.Serializer):
 
     id = serializers.CharField()
     title = serializers.CharField()
+    catalog = serializers.CharField()
     position = serializers.ListField(child=serializers.FloatField(), allow_null=True)
     analysis_count = serializers.IntegerField()
     page = serializers.IntegerField()
