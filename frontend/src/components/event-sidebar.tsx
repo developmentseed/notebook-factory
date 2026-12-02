@@ -41,7 +41,7 @@ export function EventSidebar({
   return (
     <>
       <header className='event-sidebar-heading'>
-        <Heading as='h2' id='events-heading'>
+        <Heading as='h2' size='3' id='events-heading'>
           {data.count} {data.count === 1 ? 'event' : 'events'}
         </Heading>
         <Text as='p' size='2' color='gray' role='status'>

@@ -310,14 +310,42 @@ class NotebookRunDetailSerializer(NotebookRunSerializer):
         fields = NotebookRunSerializer.Meta.fields + ["log", "notify_emails"]
 
 
+class ExploreHazardSerializer(serializers.Serializer):
+    """A hazard tagged on at least one of an event card's analyses."""
+
+    key = serializers.CharField()
+    label = serializers.CharField()
+
+
+class ExploreAreaSerializer(serializers.Serializer):
+    """The administrative area an analysis covers, without its geometry."""
+
+    name = serializers.CharField()
+    level = serializers.IntegerField()
+    level_label = serializers.CharField()
+
+
+class ExploreParameterSerializer(serializers.Serializer):
+    """One run parameter, already titled and formatted for display."""
+
+    name = serializers.CharField()
+    label = serializers.CharField()
+    value = serializers.CharField()
+
+
 class ExploreAnalysisSerializer(serializers.Serializer):
     """A published analysis link inside a filtered Explore event card."""
 
     id = serializers.UUIDField()
     title = serializers.CharField()
     purpose = serializers.CharField()
+    notebook = serializers.CharField(allow_null=True)
     created_at = serializers.DateTimeField()
     viewer_url = serializers.CharField()
+    area = ExploreAreaSerializer(allow_null=True)
+    template_version = serializers.IntegerField(allow_null=True)
+    summary = serializers.CharField(allow_blank=True)
+    parameters = ExploreParameterSerializer(many=True)
 
 
 class ExploreEventSerializer(serializers.Serializer):
@@ -328,17 +356,26 @@ class ExploreEventSerializer(serializers.Serializer):
     catalog = serializers.CharField()
     date = serializers.DateTimeField(allow_null=True)
     purposes = serializers.ListField(child=serializers.CharField())
+    hazards = ExploreHazardSerializer(many=True)
     analysis_count = serializers.IntegerField()
     analyses = ExploreAnalysisSerializer(many=True)
 
 
+class ExploreMapPurposeSerializer(serializers.Serializer):
+    """One notebook behind a map marker and how many of the event's analyses it produced."""
+
+    title = serializers.CharField()
+    count = serializers.IntegerField()
+
+
 class ExploreMapEventSerializer(serializers.Serializer):
-    """A matching event's safe map position and the sidebar page containing its card."""
+    """A matching event's safe map position, notebooks and the sidebar page containing its card."""
 
     id = serializers.CharField()
     title = serializers.CharField()
     position = serializers.ListField(child=serializers.FloatField(), allow_null=True)
     analysis_count = serializers.IntegerField()
+    purposes = ExploreMapPurposeSerializer(many=True)
     page = serializers.IntegerField()
 
 

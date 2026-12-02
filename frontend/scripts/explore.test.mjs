@@ -19,6 +19,10 @@ const {
   changeExploreFilter,
   selectMapEvent,
   markerRadius,
+  analysisRows,
+  purposeColor,
+  pieSlices,
+  mapPurposes,
 } = await server.ssrLoadModule('/src/lib/explore.ts');
 const { EventCard } = await server.ssrLoadModule('/src/components/event-card.tsx');
 const { EventSidebar } = await server.ssrLoadModule('/src/components/event-sidebar.tsx');
@@ -29,14 +33,20 @@ const event = {
   catalog: 'montandon',
   date: '2026-08-25T00:00:00Z',
   purposes: ['Post-disaster impact'],
+  hazards: [{ key: 'flood', label: 'Flood' }],
   analysis_count: 1,
   analyses: [
     {
       id: 'analysis-1',
       title: 'Impact estimate',
       purpose: 'Post-disaster impact',
+      notebook: 'impact',
       created_at: '2026-08-26T00:00:00Z',
       viewer_url: '/runs/analysis-1/view/',
+      area: null,
+      template_version: 1,
+      summary: '',
+      parameters: [],
     },
   ],
 };
@@ -185,6 +195,146 @@ test('custom analysis titles remain complete', () => {
   });
 });
 
+const rerun = (id, createdAt, title = 'Post-disaster impact \u00b7 Nepal', extra = {}) => ({
+  id,
+  title,
+  purpose: 'Post-disaster impact',
+  notebook: 'impact',
+  created_at: createdAt,
+  viewer_url: `/runs/${id}/view/`,
+  area: { name: title.split(' \u00b7 ')[1], level: 1, level_label: 'Admin 1' },
+  template_version: 1,
+  summary: '',
+  parameters: [],
+  ...extra,
+});
+
+test('re-runs of one notebook and area are led by their run date', () => {
+  const rows = analysisRows([
+    rerun('b', '2026-09-03T10:00:00Z'),
+    rerun('a', '2026-09-02T10:00:00Z'),
+  ]);
+  assert.match(rows[0].title, /^Run .*3/);
+  assert.notEqual(rows[0].title, rows[1].title);
+  assert.equal(rows[0].detail, 'Nepal');
+  assert.equal(rows[0].context, 'Post-disaster impact');
+  assert.match(rows[0].title, /UTC$/);
+});
+
+test('re-runs on the same day are told apart by their time', () => {
+  const rows = analysisRows([
+    rerun('b', '2026-09-02T14:24:00Z'),
+    rerun('a', '2026-09-02T14:21:00Z'),
+  ]);
+  assert.match(rows[0].title, /UTC$/);
+  assert.notEqual(rows[0].title, rows[1].title);
+});
+
+test('re-runs within the same minute add seconds', () => {
+  const rows = analysisRows([
+    rerun('b', '2026-09-02T14:21:40Z'),
+    rerun('a', '2026-09-02T14:21:05Z'),
+    rerun('c', '2026-09-02T14:30:00Z'),
+  ]);
+  assert.match(rows[0].title, /:21:40.*UTC$/);
+  assert.match(rows[1].title, /:21:05.*UTC$/);
+  assert.notEqual(rows[0].title, rows[1].title);
+  assert.doesNotMatch(rows[2].title, /:30:00/);
+});
+
+test('analyses of different areas lead with their place and name the notebook below', () => {
+  const rows = analysisRows([
+    rerun('b', '2026-09-02T14:24:00Z'),
+    rerun('a', '2026-09-02T14:21:00Z', 'Post-disaster impact \u00b7 Central'),
+  ]);
+  assert.equal(rows[0].title, 'Nepal \u00b7 Admin 1');
+  assert.equal(rows[0].detail, 'Post-disaster impact');
+  assert.match(rows[0].run, /^Run .*UTC$/);
+  assert.equal(rows[0].context, '');
+});
+
+test('a row with no known place keeps the notebook as its title', () => {
+  const rows = analysisRows([
+    rerun('b', '2026-09-02T14:24:00Z', 'Uploaded analysis', { area: null }),
+    rerun('a', '2026-09-02T14:21:00Z', 'Post-disaster impact \u00b7 Central'),
+  ]);
+  assert.equal(rows[0].title, 'Uploaded analysis');
+  assert.equal(rows[0].detail, '');
+  assert.match(rows[0].run, /^Run .*UTC$/);
+});
+
+test('rows show only the parameters and versions that differ between re-runs', () => {
+  const settings = (steps) => [
+    { name: 'source', label: 'Population data', value: 'WorldPop' },
+    { name: 'steps', label: 'Time steps', value: steps },
+  ];
+  const rows = analysisRows([
+    rerun('b', '2026-09-03T10:00:00Z', undefined, {
+      parameters: settings('2'),
+      template_version: 2,
+      summary: 'Updated extent',
+    }),
+    rerun('a', '2026-09-02T10:00:00Z', undefined, { parameters: settings('3') }),
+  ]);
+  assert.equal(rows[0].differences, 'Time steps: 2; Version 2');
+  assert.equal(rows[1].differences, 'Time steps: 3; Version 1');
+  assert.equal(rows[0].summary, 'Updated extent');
+});
+
+test('different notebooks are not compared with each other', () => {
+  const rows = analysisRows([
+    rerun('b', '2026-09-03T10:00:00Z', undefined, {
+      parameters: [{ name: 'top', label: 'Top areas', value: '10' }],
+    }),
+    rerun('a', '2026-09-02T10:00:00Z', undefined, {
+      purpose: 'Response',
+      notebook: 'response',
+      template_version: 4,
+    }),
+  ]);
+  assert.deepEqual(
+    rows.map((row) => row.differences),
+    ['', ''],
+  );
+});
+
+test('notebooks that share a title are told apart by slug, not compared', () => {
+  const rows = analysisRows([
+    rerun('b', '2026-09-03T10:00:00Z', undefined, {
+      parameters: [{ name: 'top', label: 'Top areas', value: '10' }],
+    }),
+    rerun('a', '2026-09-02T10:00:00Z', undefined, {
+      notebook: 'impact-v2',
+      template_version: 4,
+      parameters: [{ name: 'top', label: 'Top areas', value: '5' }],
+    }),
+  ]);
+
+  assert.deepEqual(
+    rows.map((row) => row.differences),
+    ['', ''],
+  );
+  assert.ok(rows.every((row) => row.run));
+});
+
+test('event cards name every hazard and show a neutral tile when none is tagged', () => {
+  const render = (hazards) =>
+    renderToStaticMarkup(
+      React.createElement(EventCard, {
+        event: { ...event, hazards },
+        open: false,
+        onOpenChange: () => {},
+      }),
+    );
+  const tagged = render([
+    { key: 'flood', label: 'Flood' },
+    { key: 'custom', label: 'Dust storm' },
+  ]);
+  assert.match(tagged, /data-hazard="flood"/);
+  assert.match(tagged, /Dust storm/);
+  assert.match(render([]), /class="hazard-tiles" aria-hidden="true"/);
+});
+
 test('map uses sidebar filters without pagination or selection state', () => {
   const params = new URLSearchParams(
     'catalog=montandon&country=NPL&hazard=flood&purpose=impact&q=Nepal&page=3&selected=e&expanded=e',
@@ -251,4 +401,32 @@ test('selected event cards are focusable and visibly identified', () => {
   );
   assert.match(html, /tabindex="-1"/);
   assert.match(html, /data-selected="true"/);
+});
+
+test('a notebook keeps the same dot colour on every card', () => {
+  const title = 'Post-disaster impact estimation';
+
+  assert.equal(purposeColor(title), purposeColor(title));
+  assert.match(purposeColor(title), /^[a-z]+$/);
+  assert.notEqual(purposeColor(title), 'indigo');
+});
+
+test("pie slices share the circle in proportion to each notebook's analyses", () => {
+  assert.deepEqual(pieSlices([1]), [[0, 1]]);
+  assert.deepEqual(pieSlices([2, 1, 1]), [
+    [0, 0.5],
+    [0.5, 0.75],
+    [0.75, 1],
+  ]);
+  assert.deepEqual(pieSlices([]), []);
+});
+
+test('the map legend lists each notebook once, alphabetically', () => {
+  const events = [
+    { purposes: [{ title: 'Impact' }, { title: 'Exposure' }] },
+    { purposes: [{ title: 'Exposure' }] },
+    {},
+  ];
+
+  assert.deepEqual(mapPurposes(events), ['Exposure', 'Impact']);
 });

@@ -24,13 +24,39 @@ export interface NotebookRun {
   created_at: string;
 }
 
+/** A hazard tagged on at least one of an event card's analyses. */
+export interface EventHazard {
+  key: string;
+  label: string;
+}
+
+/** The administrative area an analysis covers. */
+export interface AnalysisArea {
+  name: string;
+  level: number;
+  level_label: string;
+}
+
+/** One run parameter, titled and formatted for display by Django. */
+export interface AnalysisParameter {
+  name: string;
+  label: string;
+  value: string;
+}
+
 /** A published analysis belonging to a filtered Montandon event card. */
 export interface EventAnalysis {
   id: string;
   title: string;
   purpose: string;
+  /** Notebook slug, which is unique where titles are not; null for uploaded analyses. */
+  notebook: string | null;
   created_at: string;
   viewer_url: string;
+  area: AnalysisArea | null;
+  template_version: number | null;
+  summary: string;
+  parameters: AnalysisParameter[];
 }
 
 /** Catalog-scoped event identity, metadata, and all matching published analyses. */
@@ -40,6 +66,7 @@ export interface ExploreEvent {
   catalog: string;
   date: string | null;
   purposes: string[];
+  hazards: EventHazard[];
   analysis_count: number;
   analyses: EventAnalysis[];
 }
@@ -83,6 +110,8 @@ export interface MapEvent {
   title: string;
   position: [number, number] | null;
   analysis_count: number;
+  /** Notebooks behind the event's analyses, with how many analyses each produced. */
+  purposes: { title: string; count: number }[];
   page: number;
 }
 
