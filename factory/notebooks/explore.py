@@ -270,6 +270,7 @@ def analysis_row(run):
         "id": run.pk,
         "title": run.title,
         "purpose": run.notebook.title if run.notebook else "Uploaded analysis",
+        "notebook": run.notebook.slug if run.notebook else None,
         "created_at": run.created_at,
         "viewer_url": reverse("web:run-view", args=[run.pk]),
         "area": {"name": area.name, "level": area.level, "level_label": area.display_level} if area else None,
@@ -281,15 +282,29 @@ def analysis_row(run):
     }
 
 
-def map_events(groups, page_size):
-    """Return all matching event markers with sidebar page numbers, independently of pagination."""
-    return [
-        {
-            "id": group["id"],
-            "title": group["item"].title or group["item"].item_id,
-            "position": group["position"],
-            "analysis_count": len(group["run_ids"]),
-            "page": index // page_size + 1 if page_size else 1,
-        }
-        for index, group in enumerate(groups)
-    ]
+def map_events(groups, page_size, runs):
+    """Return all matching event markers with sidebar page numbers, independently of pagination.
+
+    Each marker lists its notebooks with analysis counts, so the map can colour it like the cards.
+    """
+    run_ids = set().union(*(group["run_ids"] for group in groups))
+    titles = {
+        pk: title or "Uploaded analysis"
+        for pk, title in runs.filter(pk__in=run_ids).values_list("pk", "notebook__title")
+    }
+    events = []
+    for index, group in enumerate(groups):
+        counts = defaultdict(int)
+        for pk in group["run_ids"]:
+            counts[titles[pk]] += 1
+        events.append(
+            {
+                "id": group["id"],
+                "title": group["item"].title or group["item"].item_id,
+                "position": group["position"],
+                "analysis_count": len(group["run_ids"]),
+                "purposes": [{"title": title, "count": counts[title]} for title in sorted(counts)],
+                "page": index // page_size + 1 if page_size else 1,
+            }
+        )
+    return events
