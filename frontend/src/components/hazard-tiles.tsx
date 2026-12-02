@@ -24,6 +24,30 @@ const ICONS: Record<string, string> = {
 };
 
 /**
+ * Draw the OCHA icon for one hazard, or a neutral stack icon when there is none.
+ * The icon is decorative: callers name the hazard in text next to it.
+ *
+ * @param props - The hazard to draw.
+ * @param props.hazardKey - Hazard key from the API; omit or pass an unknown key for the neutral icon.
+ * @returns A masked icon that takes the colour of its tile.
+ */
+function HazardMark({ hazardKey }: { hazardKey?: string }) {
+  const icon = hazardKey ? ICONS[hazardKey] : undefined;
+
+  if (!icon) return <StackIcon width='20' height='20' aria-hidden='true' />;
+
+  const mask = `url("${icon}")`;
+
+  return (
+    <span
+      className='hazard-icon'
+      style={{ maskImage: mask, WebkitMaskImage: mask }}
+      aria-hidden='true'
+    />
+  );
+}
+
+/**
  * Show each hazard tagged on an event's analyses as a coloured icon tile.
  * The colour follows the hazard key through Radix colour tokens. Every tile is named for assistive
  * technology and on hover, so neither colour nor icon is the only cue. Hazards that staff add later
@@ -38,37 +62,19 @@ export function HazardTiles({ hazards }: { hazards: EventHazard[] }) {
     return (
       <div className='hazard-tiles' aria-hidden='true'>
         <span className='hazard-tile'>
-          <StackIcon width='20' height='20' />
+          <HazardMark />
         </span>
       </div>
     );
 
   return (
     <ul className='hazard-tiles' aria-label='Hazards'>
-      {hazards.map((hazard) => {
-        const icon = ICONS[hazard.key];
-        const mask = icon ? `url("${icon}")` : undefined;
-
-        return (
-          <li
-            key={hazard.key}
-            className='hazard-tile'
-            data-hazard={hazard.key}
-            title={hazard.label}
-          >
-            {mask ? (
-              <span
-                className='hazard-icon'
-                style={{ maskImage: mask, WebkitMaskImage: mask }}
-                aria-hidden='true'
-              />
-            ) : (
-              <StackIcon width='20' height='20' />
-            )}
-            <span className='explore-sr-only'>{hazard.label}</span>
-          </li>
-        );
-      })}
+      {hazards.map((hazard) => (
+        <li key={hazard.key} className='hazard-tile' data-hazard={hazard.key} title={hazard.label}>
+          <HazardMark hazardKey={hazard.key} />
+          <span className='explore-sr-only'>{hazard.label}</span>
+        </li>
+      ))}
     </ul>
   );
 }

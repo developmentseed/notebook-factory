@@ -1,15 +1,19 @@
 import { Button, Text } from '@radix-ui/themes';
 import type { MapLibreOverlay } from '@deck.gl/maplibre';
-import { ScatterplotLayer } from '@deck.gl/layers';
+import { IconLayer, ScatterplotLayer } from '@deck.gl/layers';
 import type { Map as MapLibreMap } from 'maplibre-gl';
 import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { MapEvent } from '../lib/api';
-import { markerRadius } from '../lib/explore';
+import { mapPurposes, markerRadius, purposeColor } from '../lib/explore';
+import { pieIcon } from '../lib/pie-icon';
 import 'maplibre-gl/dist/maplibre-gl.css';
 
 /** OpenStreetMap geography with warm land, blue water, and readable place labels. */
 const BASEMAP_STYLE = 'https://tiles.openfreemap.org/styles/bright';
+
+/** Pixel size of the pie images drawn by `pieIcon`. */
+const PIE_SIZE = 96;
 
 /** An event whose validated stored coordinates are available for plotting. */
 interface LocatedEvent extends MapEvent {
@@ -61,15 +65,14 @@ export function ExploreMap({
         ),
     [events, selected, hovered],
   );
+  const purposes = useMemo(() => mapPurposes(located), [located]);
   const layers = useMemo(
     () => [
-      new ScatterplotLayer<LocatedEvent>({
+      new IconLayer<LocatedEvent>({
         id: 'explore-events',
         data: located,
         pickable: true,
-        stroked: true,
-        radiusUnits: 'pixels',
-        lineWidthUnits: 'pixels',
+        sizeUnits: 'pixels',
         /**
          * Use the validated longitude/latitude pair from the shared event response.
          *
@@ -78,43 +81,26 @@ export function ExploreMap({
          */
         getPosition: (event) => event.position,
         /**
+         * Draw each marker as a pie of its notebooks' colours, the same colours as the card dots.
+         *
+         * @param event - Event being drawn.
+         * @returns The pie image for its notebooks.
+         */
+        getIcon: (event) => ({
+          url: pieIcon(event.purposes ?? []),
+          width: PIE_SIZE,
+          height: PIE_SIZE,
+          id: (event.purposes ?? []).map(({ title, count }) => `${title}:${count}`).join('|'),
+        }),
+        /**
          * Size circles by analysis count, slightly enlarging the sidebar's hovered event.
          *
          * @param event - Event with its filtered analysis count.
-         * @returns Screen-space radius in pixels.
+         * @returns Marker diameter in screen pixels.
          */
-        getRadius: (event) => markerRadius(event.analysis_count) + (event.id === hovered ? 2 : 0),
-        /**
-         * Darken the picked event so its map identity matches the selected card.
-         *
-         * @param event - Event being drawn.
-         * @returns Marker fill as RGBA channels.
-         */
-        getFillColor: (event) =>
-          event.id === selected || event.id === hovered ? [119, 43, 19, 255] : [184, 72, 29, 235],
-        /**
-         * Keep a contrasting outline visible against country boundaries.
-         *
-         * @param event - Event being drawn.
-         * @returns Marker outline as RGBA channels.
-         */
-        getLineColor: (event) =>
-          event.id === selected || event.id === hovered
-            ? [255, 255, 255, 255]
-            : [255, 255, 255, 210],
-        /**
-         * Reinforce selection without relying on fill color alone.
-         *
-         * @param event - Event being drawn.
-         * @returns Outline width in CSS pixels.
-         */
-        getLineWidth: (event) => (event.id === selected || event.id === hovered ? 3 : 1),
-        updateTriggers: {
-          getRadius: [hovered],
-          getFillColor: [selected, hovered],
-          getLineColor: [selected, hovered],
-          getLineWidth: [selected, hovered],
-        },
+        getSize: (event) =>
+          2 * (markerRadius(event.analysis_count) + (event.id === hovered ? 2 : 0)),
+        updateTriggers: { getSize: [hovered] },
         /**
          * Forward a picked event to the route for expansion and page navigation.
          *
@@ -122,6 +108,45 @@ export function ExploreMap({
          */
         onClick: (info) => {
           if (info.object) onSelect(info.object);
+        },
+      }),
+      new ScatterplotLayer<LocatedEvent>({
+        id: 'explore-event-rings',
+        data: located,
+        pickable: false,
+        filled: false,
+        stroked: true,
+        radiusUnits: 'pixels',
+        lineWidthUnits: 'pixels',
+        /**
+         * Ring each pie at the same position as its marker.
+         *
+         * @param event - Located event supplied by Django.
+         * @returns Geographic ring position.
+         */
+        getPosition: (event) => event.position,
+        /**
+         * Match the pie's radius, including the hover enlargement. A selected or hovered ring sits
+         * just outside the pie, so its thicker line never covers the slices.
+         *
+         * @param event - Event with its filtered analysis count.
+         * @returns Ring radius in screen pixels.
+         */
+        getRadius: (event) =>
+          markerRadius(event.analysis_count) +
+          (event.id === hovered ? 2 : 0) +
+          (event.id === selected || event.id === hovered ? 2 : 0),
+        getLineColor: [255, 255, 255, 235],
+        /**
+         * Thicken the outline of the selected or hovered event, so selection never relies on colour.
+         *
+         * @param event - Event being drawn.
+         * @returns Outline width in CSS pixels.
+         */
+        getLineWidth: (event) => (event.id === selected || event.id === hovered ? 4 : 1.5),
+        updateTriggers: {
+          getRadius: [selected, hovered],
+          getLineWidth: [selected, hovered],
         },
       }),
     ],
@@ -295,8 +320,28 @@ export function ExploreMap({
             10+
           </span>
         </div>
+        {purposes.length ? (
+          <>
+            <Text as='p' size='2' weight='medium' className='map-legend-heading'>
+              Notebooks
+            </Text>
+            <ul className='map-legend-purposes'>
+              {purposes.map((title) => (
+                <li key={title}>
+                  <i
+                    className='legend-purpose-dot'
+                    style={{ background: `var(--${purposeColor(title)}-9)` }}
+                    aria-hidden='true'
+                  />
+                  {title}
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : null}
         <Text as='p' size='1' color='gray' className='explore-sr-only'>
-          Circle size shows analysis count. Select a circle to open its event.
+          Circle size shows analysis count and slices show each notebook's share. Select a circle to
+          open its event.
         </Text>
         {unlocated ? (
           <Text as='p' size='1' color='gray'>

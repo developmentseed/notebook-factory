@@ -1,5 +1,5 @@
 import { Heading, Text } from '@radix-ui/themes';
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import type { ExploreEventsPage, ExploreMapData, ExploreOptions, MapEvent } from '../lib/api';
 import { useApi } from '../lib/use-api';
@@ -76,8 +76,42 @@ function ExploreWorkspace({ options }: { options: ExploreOptions }) {
   const markers = useApi<ExploreMapData>(exploreMapUrl(effective), true);
   const selected = params.get('selected');
   const [hovered, setHovered] = useState<string | null>(null);
+  const column = useRef<HTMLDivElement>(null);
+  const filters = useRef<HTMLDivElement>(null);
   const cardData = cards.status !== 'error' ? cards.data : undefined;
   const markerData = markers.status !== 'error' ? markers.data : undefined;
+
+  // Scrolling a card into view must stop below the sticky filters, whose height changes when the
+  // toolbar wraps or a search summary appears. The strip also gets a shadow only while it is
+  // stuck, which is when cards pass under it.
+  useEffect(() => {
+    const strip = filters.current;
+    const scroller = column.current;
+
+    if (!strip || !scroller) return;
+
+    const observer = new ResizeObserver(() =>
+      scroller.style.setProperty('--explore-sticky-height', `${strip.offsetHeight}px`),
+    );
+
+    /** Mark the strip as stuck once its top reaches the top of the scrolling column. */
+    function markStuck() {
+      const stuck =
+        scroller!.scrollTop > 0 &&
+        strip!.getBoundingClientRect().top <= scroller!.getBoundingClientRect().top + 0.5;
+
+      strip!.toggleAttribute('data-stuck', stuck);
+    }
+
+    observer.observe(strip);
+    scroller.addEventListener('scroll', markStuck, { passive: true });
+    markStuck();
+
+    return () => {
+      observer.disconnect();
+      scroller.removeEventListener('scroll', markStuck);
+    };
+  }, []);
 
   useEffect(() => {
     if (cards.status !== 'success' || !selected) return;
@@ -146,16 +180,18 @@ function ExploreWorkspace({ options }: { options: ExploreOptions }) {
 
   return (
     <div className='explore-layout'>
-      <Heading as='h1' className='explore-sr-only'>
-        Explore analyses
-      </Heading>
-      <div className='explore-content'>
-        <ExploreFilters
-          options={options}
-          params={params}
-          onChange={changeFilter}
-          onClear={clearFilters}
-        />
+      <div className='explore-content' ref={column}>
+        <Heading as='h1' size='8' className='explore-title'>
+          Explore analyses
+        </Heading>
+        <div className='explore-sticky' ref={filters}>
+          <ExploreFilters
+            options={options}
+            params={params}
+            onChange={changeFilter}
+            onClear={clearFilters}
+          />
+        </div>
         <aside
           className='event-sidebar'
           aria-labelledby={cardData ? 'events-heading' : undefined}
