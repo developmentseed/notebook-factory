@@ -41,6 +41,24 @@ export function explorePageUrl(params: URLSearchParams, page: number): string {
   return `/explore${next.size ? `?${next}` : ''}`;
 }
 
+/** Radix colours for notebook dots; none is the indigo accent or a hazard's red or blue. */
+const PURPOSE_COLORS = ['teal', 'amber', 'pink', 'grass', 'plum', 'orange', 'cyan', 'crimson'];
+
+/**
+ * Pick a stable Radix colour for a notebook, so the same title has the same dot on every card.
+ * The colour only helps scanning: the title is always written next to it.
+ *
+ * @param title - Notebook title as the API returns it.
+ * @returns A Radix colour name whose `-9` step is safe to use for a dot.
+ */
+export function purposeColor(title: string): string {
+  let hash = 0;
+
+  for (const char of title) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+
+  return PURPOSE_COLORS[hash % PURPOSE_COLORS.length];
+}
+
 /**
  * Produce a DOM ID for a catalog-scoped event, including IDs containing spaces or slashes.
  *
@@ -70,13 +88,19 @@ export function analysisText(analysis: EventAnalysis): { title: string; location
 export interface AnalysisRow {
   id: string;
   href: string;
+  /** The place the analysis covers, or the run date when every row covers the same place. */
   title: string;
+  /** The notebook name, or the place when the title is the run date. Empty when nothing is left to add. */
   detail: string;
+  /** Run date and time, empty when it is already the title. */
+  run: string;
   /** Parameters and notebook version that differ from other runs of the same notebook. */
   differences: string;
   summary: string;
   /** Notebook title announced to screen readers when the visible title is the run date. */
   context: string;
+  /** Notebook title, used to colour the row's dot like the card's notebook pills. */
+  purpose: string;
 }
 
 /** Reuse UTC formatters so long event cards do not construct one formatter per run. */
@@ -126,10 +150,10 @@ interface NotebookComparison {
 }
 
 /**
- * Describe analysis links using stable notebook and area identities.
+ * Describe analysis links using stable notebook and area identities, leading with the place.
  * Compare parameters once per notebook, then reuse those comparisons for each row. Repeated
- * runs retain their area when the date replaces the title. Same-minute runs include seconds;
- * same-second runs receive an ordinal in the backend's stable display order.
+ * runs lead with their date and time and retain their area beneath it. Same-minute runs include
+ * seconds; same-second runs receive an ordinal in the backend's stable display order.
  *
  * @param analyses - One event's published analyses, in display order.
  * @returns Distinguishable link labels and differing settings, keeping the given order.
@@ -137,7 +161,6 @@ interface NotebookComparison {
 export function analysisRows(analyses: EventAnalysis[]): AnalysisRow[] {
   const comparisons = new Map<string, NotebookComparison>();
   const notebooksByTitle = new Map<string, Set<string>>();
-  const days = new Map<string, number>();
   const minutes = new Map<string, number>();
   const seconds = new Map<string, number>();
   const ordinals = new Map<string, number>();
@@ -152,7 +175,6 @@ export function analysisRows(analyses: EventAnalysis[]): AnalysisRow[] {
     ]);
     const timestamp = new Date(analysis.created_at).getTime();
     const day = formatDate(analysis.created_at);
-    const dayKey = JSON.stringify([subject, day]);
     const minuteKey = JSON.stringify([subject, Math.floor(timestamp / 60000)]);
     const secondKey = JSON.stringify([subject, Math.floor(timestamp / 1000)]);
     const comparison = comparisons.get(notebook) ?? {
@@ -179,24 +201,22 @@ export function analysisRows(analyses: EventAnalysis[]): AnalysisRow[] {
     }
 
     comparisons.set(notebook, comparison);
-    days.set(dayKey, (days.get(dayKey) ?? 0) + 1);
     minutes.set(minuteKey, (minutes.get(minuteKey) ?? 0) + 1);
     seconds.set(secondKey, (seconds.get(secondKey) ?? 0) + 1);
 
-    return { analysis, notebook, text, location, subject, day, dayKey, minuteKey, secondKey };
+    return { analysis, notebook, text, location, subject, day, minuteKey, secondKey };
   });
   const repeated = rows.length > 1 && new Set(rows.map((row) => row.subject)).size === 1;
   const areas = new Set(analyses.map(({ area }) => area?.id ?? null));
 
-  return rows.map(({ analysis, notebook, text, location, day, dayKey, minuteKey, secondKey }) => {
-    const sharesDay = (days.get(dayKey) ?? 0) > 1;
+  return rows.map(({ analysis, notebook, text, location, day, minuteKey, secondKey }) => {
     const sharesMinute = (minutes.get(minuteKey) ?? 0) > 1;
     const sharesSecond = (seconds.get(secondKey) ?? 0) > 1;
-    const time = sharesDay
-      ? (sharesMinute ? SECOND_FORMATTER : TIME_FORMATTER).format(new Date(analysis.created_at))
-      : '';
+    const time = (sharesMinute ? SECOND_FORMATTER : TIME_FORMATTER).format(
+      new Date(analysis.created_at),
+    );
     const ordinal = (ordinals.get(secondKey) ?? 0) + 1;
-    const run = `Run ${day}${sharesDay ? `, ${time} UTC` : ''}${sharesSecond ? ` #${ordinal}` : ''}`;
+    const run = `Run ${day}, ${time} UTC${sharesSecond ? ` #${ordinal}` : ''}`;
     const comparison = comparisons.get(notebook)!;
     const differences = analysis.parameters
       .filter((parameter) => {
@@ -215,22 +235,26 @@ export function analysisRows(analyses: EventAnalysis[]): AnalysisRow[] {
     const duplicateNotebookTitle =
       analysis.notebook !== null && (notebooksByTitle.get(analysis.purpose)?.size ?? 0) > 1;
     const notebookLabel = duplicateNotebookTitle
-      ? `Notebook: ${analysis.notebook ?? 'Uploaded analysis'}`
-      : !repeated && text.title !== analysis.purpose
-        ? analysis.purpose
-        : '';
-    const detail = [location, level, notebookLabel, repeated ? '' : run]
-      .filter(Boolean)
-      .join(' / ');
+      ? `${text.title} / Notebook: ${analysis.notebook}`
+      : text.title;
+    const place = [location, level].filter(Boolean).join(' / ');
 
     return {
       id: analysis.id,
       href: analysis.viewer_url,
-      title: repeated ? run : text.title,
-      detail,
+      title: repeated ? run : place || text.title,
+      detail: repeated
+        ? place
+        : place || duplicateNotebookTitle
+          ? notebookLabel
+          : text.title !== analysis.purpose
+            ? analysis.purpose
+            : '',
+      run: repeated ? '' : run,
       differences: differences.join('; '),
       summary: analysis.summary,
-      context: repeated ? analysis.purpose : '',
+      context: repeated ? text.title : '',
+      purpose: analysis.purpose,
     };
   });
 }
@@ -303,4 +327,48 @@ export function selectMapEvent(
   else next.set('page', String(event.page));
 
   return next;
+}
+
+/**
+ * Scale circle area with the matching analysis count while retaining a usable click target.
+ *
+ * @param count - Number of matching analyses for an event.
+ * @returns Marker radius in CSS pixels, bounded for readability at every zoom level.
+ */
+export function markerRadius(count: number): number {
+  return Math.min(22, 6 + Math.sqrt(Math.max(0, count)) * 3);
+}
+
+/**
+ * Split a full turn between notebooks in proportion to their analyses, for a marker's pie slices.
+ *
+ * @param counts - Analyses per notebook, in slice order.
+ * @returns Start and end of each slice as fractions of the circle, clockwise from the top.
+ */
+export function pieSlices(counts: number[]): [number, number][] {
+  const total = counts.reduce((sum, count) => sum + count, 0);
+  let start = 0;
+
+  return counts.map((count) => {
+    const end = total ? start + count / total : start;
+    const slice: [number, number] = [start, end];
+
+    start = end;
+
+    return slice;
+  });
+}
+
+/**
+ * List every notebook shown by the map's markers once, for the legend.
+ *
+ * @param events - Markers from the map endpoint.
+ * @returns Notebook titles in alphabetical order.
+ */
+export function mapPurposes(events: { purposes?: { title: string }[] }[]): string[] {
+  const titles = new Set(
+    events.flatMap((event) => (event.purposes ?? []).map(({ title }) => title)),
+  );
+
+  return [...titles].sort((left, right) => left.localeCompare(right));
 }

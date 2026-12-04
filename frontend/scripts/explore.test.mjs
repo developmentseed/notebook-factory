@@ -19,6 +19,9 @@ const {
   changeExploreFilter,
   selectMapEvent,
   analysisRows,
+  purposeColor,
+  pieSlices,
+  mapPurposes,
 } = await server.ssrLoadModule('/src/lib/explore.ts');
 const { EventCard } = await server.ssrLoadModule('/src/components/event-card.tsx');
 const { EventSidebar } = await server.ssrLoadModule('/src/components/event-sidebar.tsx');
@@ -225,10 +228,10 @@ test('re-runs of one notebook and area are led by their run date', () => {
   assert.notEqual(rows[0].title, rows[1].title);
   assert.equal(rows[0].detail, 'Nepal');
   assert.equal(rows[0].context, 'Post-disaster impact');
-  assert.doesNotMatch(rows[0].title, /UTC/);
+  assert.match(rows[0].title, /UTC$/);
 });
 
-test('re-runs on the same day add the time', () => {
+test('re-runs on the same day are told apart by their time', () => {
   const rows = analysisRows([
     rerun('b', '2026-09-02T14:24:00Z'),
     rerun('a', '2026-09-02T14:21:00Z'),
@@ -264,7 +267,7 @@ test('matching notebook titles cannot merge different notebooks or their version
     rerun('a', '2026-09-02T14:24:01Z', undefined, { notebook: 'impact-a', template_version: 1 }),
     rerun('b', '2026-09-03T14:24:45Z', undefined, { notebook: 'impact-b', template_version: 4 }),
   ]);
-  assert.equal(rows[0].title, 'Post-disaster impact');
+  assert.equal(rows[0].title, 'Nepal');
   assert.equal(rows[0].differences, '');
   assert.equal(rows[1].differences, '');
   assert.match(rows[0].detail, /Notebook: impact-a/);
@@ -282,15 +285,41 @@ test('different notebooks sharing a custom run title remain identified', () => {
   assert.match(rows[1].detail, /Response/);
 });
 
-test('analyses of different areas keep their title and add the run date below', () => {
+test('re-runs within the same minute add seconds', () => {
+  const rows = analysisRows([
+    rerun('b', '2026-09-02T14:21:40Z'),
+    rerun('a', '2026-09-02T14:21:05Z'),
+    rerun('c', '2026-09-02T14:30:00Z'),
+  ]);
+  assert.match(rows[0].title, /:21:40.*UTC$/);
+  assert.match(rows[1].title, /:21:05.*UTC$/);
+  assert.notEqual(rows[0].title, rows[1].title);
+  assert.doesNotMatch(rows[2].title, /:30:00/);
+});
+
+test('analyses of different areas lead with their place and name the notebook below', () => {
   const rows = analysisRows([
     rerun('b', '2026-09-02T14:24:00Z'),
     rerun('a', '2026-09-02T14:21:00Z', 'Post-disaster impact \u00b7 Central'),
   ]);
-  assert.equal(rows[0].title, 'Post-disaster impact');
-  assert.match(rows[0].detail, /^Nepal \/ Admin 1 \/ Run /);
-  assert.doesNotMatch(rows[0].detail, /UTC/);
+  assert.equal(rows[0].title, 'Nepal / Admin 1');
+  assert.equal(rows[0].detail, 'Post-disaster impact');
+  assert.match(rows[0].run, /^Run .*UTC$/);
   assert.equal(rows[0].context, '');
+});
+
+test('a row with no known place keeps the notebook as its title', () => {
+  const rows = analysisRows([
+    rerun('b', '2026-09-02T14:24:00Z', 'Uploaded analysis', {
+      area: null,
+      notebook: null,
+      purpose: 'Uploaded analysis',
+    }),
+    rerun('a', '2026-09-02T14:21:00Z', 'Post-disaster impact \u00b7 Central'),
+  ]);
+  assert.equal(rows[0].title, 'Uploaded analysis');
+  assert.equal(rows[0].detail, '');
+  assert.match(rows[0].run, /^Run .*UTC$/);
 });
 
 test('rows show only the parameters and versions that differ between re-runs', () => {
@@ -326,6 +355,25 @@ test('different notebooks are not compared with each other', () => {
     rows.map((row) => row.differences),
     ['', ''],
   );
+});
+
+test('notebooks that share a title are told apart by slug, not compared', () => {
+  const rows = analysisRows([
+    rerun('b', '2026-09-03T10:00:00Z', undefined, {
+      parameters: [{ name: 'top', label: 'Top areas', value: '10' }],
+    }),
+    rerun('a', '2026-09-02T10:00:00Z', undefined, {
+      notebook: 'impact-v2',
+      template_version: 4,
+      parameters: [{ name: 'top', label: 'Top areas', value: '5' }],
+    }),
+  ]);
+
+  assert.deepEqual(
+    rows.map((row) => row.differences),
+    ['', ''],
+  );
+  assert.ok(rows.every((row) => row.run));
 });
 
 test('event cards name every hazard and show a neutral tile when none is tagged', () => {
@@ -489,6 +537,41 @@ test('composite layer clicks dispatch clusters and individual events to the righ
   assert.equal(layer.onClick({}), false);
 });
 
+test('cluster rendering keeps notebook pies and selection rings for individual results', () => {
+  const events = [
+    { id: 'a', kind: 'event', position: [0, 0], analysis_count: 7, page: 1 },
+    { id: 'b', kind: 'event', position: [0.1, 0.1], analysis_count: 3, page: 1 },
+    {
+      id: 'upload',
+      kind: 'analysis',
+      position: [100, 30],
+      analysis_count: 1,
+      page: 2,
+      purposes: [{ title: 'Uploaded analysis', count: 1 }],
+    },
+  ];
+  const index = createEventIndex(events);
+  const markers = eventMarkers(index, 0, 'upload');
+  const layer = new EventClusterLayer({
+    id: 'mixed-results',
+    data: events,
+    selected: 'upload',
+    hovered: null,
+  });
+  layer.state = { index, markers, zoom: 0 };
+  const [pies, rings, circles, counts] = layer.renderLayers();
+  assert.equal(pies.constructor.layerName, 'IconLayer');
+  assert.deepEqual(
+    pies.props.data.map((marker) => marker.event.id),
+    ['upload'],
+  );
+  assert.deepEqual(pies.props.data[0].event.purposes, events[2].purposes);
+  assert.equal(rings.props.getLineWidth(rings.props.data[0]), 4);
+  assert.equal(rings.props.pickable, false);
+  assert.equal(circles.props.data[0].resultCount, 2);
+  assert.equal(counts.props.getText(counts.props.data[0]), '2');
+});
+
 test('coincident events remain an expandable group at the maximum map zoom', () => {
   const events = ['a', 'b'].map((id) => ({
     id,
@@ -591,4 +674,32 @@ test('selected event cards are focusable and visibly identified', () => {
   );
   assert.match(html, /tabindex="-1"/);
   assert.match(html, /data-selected="true"/);
+});
+
+test('a notebook keeps the same dot colour on every card', () => {
+  const title = 'Post-disaster impact estimation';
+
+  assert.equal(purposeColor(title), purposeColor(title));
+  assert.match(purposeColor(title), /^[a-z]+$/);
+  assert.notEqual(purposeColor(title), 'indigo');
+});
+
+test("pie slices share the circle in proportion to each notebook's analyses", () => {
+  assert.deepEqual(pieSlices([1]), [[0, 1]]);
+  assert.deepEqual(pieSlices([2, 1, 1]), [
+    [0, 0.5],
+    [0.5, 0.75],
+    [0.75, 1],
+  ]);
+  assert.deepEqual(pieSlices([]), []);
+});
+
+test('the map legend lists each notebook once, alphabetically', () => {
+  const events = [
+    { purposes: [{ title: 'Impact' }, { title: 'Exposure' }] },
+    { purposes: [{ title: 'Exposure' }] },
+    {},
+  ];
+
+  assert.deepEqual(mapPurposes(events), ['Exposure', 'Impact']);
 });

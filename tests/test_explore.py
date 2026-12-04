@@ -381,6 +381,40 @@ def test_map_uses_valid_stored_coordinates_and_same_filter_counts(client, event,
     assert marker["position"] == [85.3, 27.7] and marker["page"] == 1
 
 
+def test_analyses_carry_their_notebook_slug_and_uploads_have_none(client, event, make_run):
+    make_run(event)
+    upload = make_run(event)
+    NotebookRun.objects.filter(pk=upload.pk).update(notebook=None, trigger="upload")
+    slugs = sorted(row["notebook"] or "" for row in client.get(URL).json()["results"][0]["analyses"])
+    assert slugs == ["", "exposure"]
+
+
+def test_map_markers_count_analyses_per_notebook(client, event, make_run):
+    impact = AnalysisNotebook.objects.create(slug="impact", title="Impact estimation")
+    make_run(event)
+    make_run(event)
+    make_run(event, notebook=impact)
+    marker = client.get(MAP_URL).json()["results"][0]
+    assert marker["purposes"] == [
+        {"title": "Exposure", "count": 2},
+        {"title": "Impact estimation", "count": 1},
+    ]
+    assert client.get(MAP_URL, {"notebook": "impact"}).json()["results"][0]["purposes"] == [
+        {"title": "Impact estimation", "count": 1}
+    ]
+
+
+def test_standalone_map_markers_keep_notebook_counts(client, make_run):
+    """The merged map contract gives standalone runs and uploads the same notebook pie data."""
+    analysis = make_run()
+    upload = make_run()
+    NotebookRun.objects.filter(pk=upload.pk).update(notebook=None, trigger="upload")
+    markers = {marker["id"]: marker for marker in client.get(MAP_URL).json()["results"]}
+    assert markers[f"analysis:{analysis.pk}"]["purposes"] == [{"title": "Exposure", "count": 1}]
+    assert markers[f"analysis:{upload.pk}"]["purposes"] == [{"title": "Uploaded analysis", "count": 1}]
+    assert all(marker["kind"] == "analysis" for marker in markers.values())
+
+
 def test_map_returns_all_pages_and_correct_card_page(client, event, montandon, make_run, monkeypatch):
     class SmallPage(PageNumberPagination):
         page_size = 1

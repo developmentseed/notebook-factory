@@ -6,7 +6,7 @@
   display: grid;
   grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
   grid-template-rows: minmax(0, 1fr);
-  block-size: calc(100dvh - 5rem);
+  block-size: calc(100dvh - 3rem);
   min-block-size: 32rem;
 }
 /* Filters and cards scroll here, starting on the same edge as the page header. */
@@ -19,9 +19,50 @@
   overflow-y: auto;
   overscroll-behavior-y: contain;
   scroll-padding-block: 4rem var(--space-4);
-  padding-block: var(--space-5);
+  /* The title sits 2.5rem below the header and 2.5rem above the filters, as on Build. */
+  padding-block: 2.5rem var(--space-5);
   padding-inline: var(--page-edge) var(--page-gutter);
   background: var(--gray-2);
+}
+/* Same title as Build, scrolling away with the column so cards keep the room. */
+.explore-title {
+  margin: 0 0 var(--space-5);
+}
+/* Beside the map, the filters stay in view while the count and cards scroll under them. */
+.explore-sticky {
+  flex-shrink: 0;
+}
+@media (width >= 60rem) {
+  .explore-sticky {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 3;
+    /* An opaque strip hides cards behind the toolbar's rounded corners and the gap above it;
+       the negative margin keeps the title-to-filters spacing unchanged. */
+    margin-block-start: calc(-1 * var(--space-3));
+    padding-block-start: var(--space-3);
+    background: var(--gray-2);
+  }
+  /* A soft shadow under the toolbar itself, with no extra ring, appears only once cards scroll
+     under the stuck filters. */
+  .explore-sticky[data-stuck] .explore-toolbar {
+    box-shadow:
+      0 1px 2px var(--gray-a4),
+      0 6px 12px -4px var(--gray-a6);
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .explore-toolbar {
+      transition: box-shadow 0.15s ease;
+    }
+  }
+  /* Sticky offsets start inside the column's padding, so the top space moves to the title. */
+  .explore-content {
+    padding-block-start: 0;
+    scroll-padding-block: calc(var(--explore-sticky-height, 0px) + var(--space-3)) var(--space-4);
+  }
+  .explore-title {
+    margin-block-start: 2.5rem;
+  }
 }
 .explore-workspace {
   position: relative;
@@ -80,42 +121,11 @@
   background: var(--gray-4);
   color: var(--gray-12);
 }
-/* One Radix colour per hazard; the icon stays legible on each fill. */
-.hazard-tile[data-hazard='flood'] {
-  background: var(--blue-9);
-  color: white;
-}
-.hazard-tile[data-hazard='cyclone'] {
-  background: var(--violet-9);
-  color: white;
-}
-.hazard-tile[data-hazard='heatwave'] {
-  background: var(--orange-9);
-  color: white;
-}
-.hazard-tile[data-hazard='drought'] {
-  background: var(--yellow-9);
-  color: var(--yellow-12);
-}
-.hazard-tile[data-hazard='wildfire'] {
-  background: var(--red-9);
-  color: white;
-}
-.hazard-tile[data-hazard='earthquake'] {
-  background: var(--slate-11);
-  color: white;
-}
-.hazard-tile[data-hazard='landslide'] {
-  background: var(--green-9);
-  color: white;
-}
-.hazard-tile[data-hazard='tsunami'] {
-  background: var(--teal-9);
-  color: white;
-}
-.hazard-tile[data-hazard='volcano'] {
-  background: var(--pink-9);
-  color: white;
+/* Tiles share the accent: a soft indigo fill with a darker icon. The icon shape names the hazard. */
+.hazard-tile[data-hazard] {
+  background: var(--accent-3);
+  box-shadow: inset 0 0 0 1px var(--accent-5);
+  color: var(--accent-11);
 }
 .hazard-icon {
   inline-size: 1.75rem;
@@ -134,10 +144,6 @@
 .event-title {
   margin: 0;
   color: var(--gray-12);
-  font-size: var(--font-size-5);
-  font-weight: 600;
-  letter-spacing: -0.025em;
-  line-height: 1.35;
   overflow-wrap: anywhere;
   text-wrap: balance;
 }
@@ -156,6 +162,23 @@
 .event-purpose.rt-Badge {
   white-space: normal;
   overflow-wrap: anywhere;
+}
+.event-purpose-dot {
+  flex-shrink: 0;
+  inline-size: 0.5rem;
+  block-size: 0.5rem;
+  border-radius: 50%;
+}
+/* In a line of text the dot's centre sits at about cap height, level with the lettering. */
+.event-purpose-dot[data-inline] {
+  display: inline-block;
+  margin-inline-end: var(--space-2);
+  vertical-align: calc(0.36em - 0.25rem);
+}
+@media (forced-colors: active) {
+  .event-purpose-dot {
+    forced-color-adjust: none;
+  }
 }
 .event-date {
   display: block;
@@ -209,7 +232,10 @@
   justify-content: space-between;
   gap: var(--space-4);
   min-block-size: 4rem;
-  padding-block: var(--space-3);
+  /* The hover band reaches past the text, which keeps its column and its divider edge. */
+  margin-inline: calc(-1 * var(--space-3));
+  padding: var(--space-3);
+  border-radius: var(--radius-3);
   color: var(--gray-12);
   text-decoration: none;
   touch-action: manipulation;
@@ -224,8 +250,6 @@
 }
 .event-analysis-title {
   font-variant-numeric: tabular-nums;
-  line-height: 1.4;
-  font-weight: 550;
   overflow-wrap: anywhere;
 }
 .event-analysis-detail {
@@ -280,9 +304,6 @@
 }
 
 .event-sidebar-heading {
-  position: sticky;
-  inset-block-start: 0;
-  z-index: 2;
   display: flex;
   align-items: baseline;
   justify-content: space-between;
@@ -292,9 +313,6 @@
 }
 .event-sidebar-heading h2 {
   margin: 0;
-  font-size: var(--font-size-3);
-  font-weight: 600;
-  line-height: 1.5;
 }
 .event-sidebar-heading p {
   display: flex;
@@ -501,6 +519,76 @@
   flex-shrink: 0;
   margin-block-start: 0.125rem;
 }
+.map-legend {
+  position: absolute;
+  inset-block-end: 2.5rem;
+  inset-inline-start: var(--space-5);
+  inline-size: max-content;
+  max-inline-size: calc(100% - 2 * var(--space-5));
+  max-block-size: 60%;
+  overflow-y: auto;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--gray-6);
+  border-radius: var(--radius-2);
+  background: var(--color-panel-solid);
+  z-index: 1;
+}
+.map-legend p {
+  margin: 0;
+}
+.map-legend-sizes {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin-block: var(--space-2) 0;
+  color: var(--gray-11);
+  font-size: var(--font-size-1);
+}
+.map-legend-sizes > span {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.legend-dot {
+  display: block;
+  border-radius: 50%;
+  background: var(--gray-8);
+}
+.map-legend-heading {
+  margin-block-start: var(--space-3) !important;
+}
+.map-legend-purposes {
+  display: grid;
+  gap: var(--space-1);
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--gray-11);
+  font-size: var(--font-size-1);
+}
+.map-legend-purposes > li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.legend-purpose-dot {
+  flex-shrink: 0;
+  inline-size: 0.5rem;
+  block-size: 0.5rem;
+  border-radius: 50%;
+}
+.legend-dot-one {
+  inline-size: 1.125rem;
+  block-size: 1.125rem;
+}
+.legend-dot-five {
+  inline-size: 1.625rem;
+  block-size: 1.625rem;
+}
+.legend-dot-ten {
+  inline-size: 2rem;
+  block-size: 2rem;
+}
 .map-location-note {
   margin: 0;
   line-height: 1.5;
@@ -522,7 +610,7 @@
 .event-card[data-selected='true'],
 .event-card:focus-visible {
   border-color: var(--accent-9);
-  /* Inset, so the sticky heading and scrolling column cannot clip one edge of the ring. */
+  /* Inset, so the sticky filters and scrolling column cannot clip one edge of the ring. */
   box-shadow: inset 0 0 0 1px var(--accent-9);
 }
 .event-card:focus {
@@ -543,7 +631,7 @@
   }
   .explore-content {
     overflow: visible;
-    padding: var(--page-gutter);
+    padding: 2.5rem var(--page-gutter) var(--page-gutter);
   }
   /* Stacked screens lead with the map. */
   .explore-workspace {
@@ -551,6 +639,11 @@
     block-size: 22.5rem;
     border-inline-start: 0;
     border-block-end: 1px solid var(--gray-6);
+  }
+}
+@media (width < 45rem) {
+  .explore-content {
+    padding-block-start: 2rem;
   }
 }
 

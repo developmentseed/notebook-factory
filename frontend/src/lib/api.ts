@@ -48,9 +48,10 @@ export interface AnalysisParameter {
 /** A published analysis belonging to a filtered Explore result. */
 export interface EventAnalysis {
   id: string;
-  notebook: string | null;
   title: string;
   purpose: string;
+  /** Notebook slug, which is unique where titles are not; null for uploaded analyses. */
+  notebook: string | null;
   created_at: string;
   viewer_url: string;
   area: AnalysisArea | null;
@@ -130,6 +131,8 @@ export interface MapEvent {
   catalog: string | null;
   position: [number, number] | null;
   analysis_count: number;
+  /** Notebooks behind the event's analyses, with how many analyses each produced. */
+  purposes: { title: string; count: number }[];
   page: number;
 }
 

@@ -1,9 +1,14 @@
 import { CompositeLayer } from '@deck.gl/core';
 import type { PickingInfo, UpdateParameters } from '@deck.gl/core';
-import { ScatterplotLayer, TextLayer } from '@deck.gl/layers';
+import { IconLayer, ScatterplotLayer, TextLayer } from '@deck.gl/layers';
 import type { MapEvent } from '../lib/api';
 import { createEventIndex, eventMarkers } from '../lib/event-clusters';
 import type { EventClusterIndex, EventMarker } from '../lib/event-clusters';
+import { markerRadius } from '../lib/explore';
+import { pieIcon } from '../lib/pie-icon';
+
+/** Pixel dimensions of the notebook pie images shared with the card colour legend. */
+const PIE_SIZE = 96;
 
 /** Route selection and cluster expansion callbacks owned by the surrounding map. */
 interface EventClusterLayerProps {
@@ -15,7 +20,7 @@ interface EventClusterLayerProps {
 }
 
 /**
- * Cluster events following deck.gl's IconClusterLayer example, rendering vector circles and text.
+ * Render numbered clusters and individual notebook pies following deck.gl's IconClusterLayer example.
  * The immutable spatial index survives hover and camera changes. Only integer zoom changes alter
  * cluster membership; selection updates the highlight without rebuilding the index.
  */
@@ -83,16 +88,83 @@ export class EventClusterLayer extends CompositeLayer<EventClusterLayerProps> {
   }
 
   /**
-   * Draw single-event dots and numbered event clusters with shared picking behavior.
+   * Draw notebook pies with selection rings, and numbered clusters with shared picking behavior.
    *
-   * @returns Circle and count-label sublayers with matching picking behavior.
+   * @returns Pie, outline, cluster-circle and count-label sublayers.
    */
   renderLayers() {
     const { markers } = this.state;
+    const singles = markers
+      .filter((marker) => marker.event !== null)
+      .sort((left, right) => Number(left.highlighted) - Number(right.highlighted));
+    const clusters = markers.filter((marker) => marker.clusterId !== null);
 
     return [
+      new IconLayer<EventMarker>(this.getSubLayerProps({ id: 'pies' }), {
+        data: singles,
+        sizeUnits: 'pixels',
+        /**
+         * Place a notebook pie at its individual result's stored coordinates.
+         *
+         * @param marker - An individual result from the cluster index.
+         * @returns Geographic longitude and latitude.
+         */
+        getPosition: (marker) => marker.position,
+        /**
+         * Reuse the base branch's notebook-coloured pies after a cluster separates.
+         *
+         * @param marker - An individual result with its matching notebook counts.
+         * @returns Cached pie image and its pixel dimensions.
+         */
+        getIcon: (marker) => ({
+          url: pieIcon(marker.event!.purposes ?? []),
+          width: PIE_SIZE,
+          height: PIE_SIZE,
+          id: (marker.event!.purposes ?? [])
+            .map(({ title, count }) => `${title}:${count}`)
+            .join('|'),
+        }),
+        /**
+         * Keep individual marker area proportional to analysis count and emphasize active results.
+         *
+         * @param marker - An individual result and its highlight state.
+         * @returns Pie diameter in CSS pixels.
+         */
+        getSize: (marker) =>
+          2 * (markerRadius(marker.analysisCount) + (marker.highlighted ? 2 : 0)),
+      }),
+      new ScatterplotLayer<EventMarker>(this.getSubLayerProps({ id: 'rings' }), {
+        data: singles,
+        pickable: false,
+        filled: false,
+        stroked: true,
+        radiusUnits: 'pixels',
+        lineWidthUnits: 'pixels',
+        /**
+         * Align each selection ring with its notebook pie.
+         *
+         * @param marker - An individual result from the cluster index.
+         * @returns Geographic longitude and latitude.
+         */
+        getPosition: (marker) => marker.position,
+        /**
+         * Place highlighted rings outside the enlarged pie so they do not cover its slices.
+         *
+         * @param marker - An individual result and its highlight state.
+         * @returns Ring radius in CSS pixels.
+         */
+        getRadius: (marker) => markerRadius(marker.analysisCount) + (marker.highlighted ? 4 : 0),
+        getLineColor: [255, 255, 255, 235],
+        /**
+         * Make selection visible independently of notebook colour.
+         *
+         * @param marker - An individual result and its highlight state.
+         * @returns Outline width in CSS pixels.
+         */
+        getLineWidth: (marker) => (marker.highlighted ? 4 : 1.5),
+      }),
       new ScatterplotLayer<EventMarker>(this.getSubLayerProps({ id: 'circles' }), {
-        data: markers,
+        data: clusters,
         stroked: true,
         radiusUnits: 'pixels',
         lineWidthUnits: 'pixels',
@@ -104,21 +176,20 @@ export class EventClusterLayer extends CompositeLayer<EventClusterLayerProps> {
          */
         getPosition: (marker) => marker.position,
         /**
-         * Keep single dots uniform and size groups by event count, enlarging active markers.
+         * Size groups by result count, enlarging active markers.
          *
          * @param marker - Event or grouped marker being drawn.
          * @returns Circle radius in CSS pixels.
          */
         getRadius: (marker) =>
-          (marker.event ? 10 : Math.min(34, 19 + Math.log2(marker.resultCount) * 2)) +
-          (marker.highlighted ? 2 : 0),
+          Math.min(34, 19 + Math.log2(marker.resultCount) * 2) + (marker.highlighted ? 2 : 0),
         /**
          * Darken selected or hovered events and their containing group.
          *
          * @param marker - Event or grouped marker being drawn.
          * @returns Marker fill as RGBA channels.
          */
-        getFillColor: (marker) => (marker.highlighted ? [119, 43, 19, 255] : [184, 72, 29, 235]),
+        getFillColor: (marker) => (marker.highlighted ? [58, 91, 199, 255] : [62, 99, 221, 235]),
         getLineColor: [255, 255, 255, 230],
         /**
          * Reinforce active markers with a thicker contrasting outline.
@@ -129,7 +200,7 @@ export class EventClusterLayer extends CompositeLayer<EventClusterLayerProps> {
         getLineWidth: (marker) => (marker.highlighted ? 3 : 1.5),
       }),
       new TextLayer<EventMarker>(this.getSubLayerProps({ id: 'counts' }), {
-        data: markers.filter((marker) => marker.clusterId !== null),
+        data: clusters,
         /**
          * Locate both circles and their count labels at the indexed coordinates.
          *

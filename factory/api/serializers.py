@@ -363,8 +363,15 @@ class ExploreEventSerializer(serializers.Serializer):
     analyses = ExploreAnalysisSerializer(many=True)
 
 
+class ExploreMapPurposeSerializer(serializers.Serializer):
+    """One notebook behind a map marker and how many of the event's analyses it produced."""
+
+    title = serializers.CharField()
+    count = serializers.IntegerField()
+
+
 class ExploreMapEventSerializer(serializers.Serializer):
-    """A result kind, safe map position and the sidebar page containing its card."""
+    """A result's kind, safe position, notebook counts and corresponding sidebar page."""
 
     id = serializers.CharField()
     title = serializers.CharField()
@@ -375,6 +382,7 @@ class ExploreMapEventSerializer(serializers.Serializer):
     )
     position = serializers.ListField(child=serializers.FloatField(), allow_null=True)
     analysis_count = serializers.IntegerField()
+    purposes = ExploreMapPurposeSerializer(many=True)
     page = serializers.IntegerField()
 
 

@@ -2,7 +2,7 @@ import * as Collapsible from '@radix-ui/react-collapsible';
 import { useMemo } from 'react';
 import { Badge, Heading, Link, Text } from '@radix-ui/themes';
 import type { ExploreEvent } from '../lib/api';
-import { analysisRows, eventCardId, formatDate } from '../lib/explore';
+import { analysisRows, eventCardId, formatDate, purposeColor } from '../lib/explore';
 import { HazardTiles } from './hazard-tiles';
 
 /** Input contract for an event disclosure controlled by the Explore route. */
@@ -12,6 +12,25 @@ interface EventCardProps {
   selected?: boolean;
   onOpenChange: (open: boolean) => void;
   onHover?: (id: string | null) => void;
+}
+
+/**
+ * Draw the colour dot that marks a notebook. The notebook's title is always written beside it.
+ *
+ * @param props - The notebook to mark.
+ * @param props.title - Notebook title, which picks the colour.
+ * @param props.inline - Set the dot in a line of text instead of a flex pill.
+ * @returns A decorative dot.
+ */
+function PurposeDot({ title, inline = false }: { title: string; inline?: boolean }) {
+  return (
+    <span
+      className='event-purpose-dot'
+      data-inline={inline || undefined}
+      style={{ background: `var(--${purposeColor(title)}-9)` }}
+      aria-hidden='true'
+    />
+  );
 }
 
 /**
@@ -81,6 +100,7 @@ export function EventCard({
                     size='2'
                     highContrast
                   >
+                    <PurposeDot title={purpose} />
                     {purpose}
                   </Badge>
                 </li>
@@ -119,9 +139,16 @@ export function EventCard({
                     <span className='event-analysis-copy'>
                       {row.context ? <span className='explore-sr-only'>{row.context}</span> : null}
                       <Text as='span' size='3' weight='medium' className='event-analysis-title'>
+                        {row.detail !== row.purpose ? (
+                          <PurposeDot title={row.purpose} inline />
+                        ) : null}
                         {row.title}
                       </Text>
-                      {[row.detail, row.differences, row.summary].map((line, index) =>
+                      {[
+                        row.detail,
+                        [row.run, row.differences].filter(Boolean).join(' / '),
+                        row.summary,
+                      ].map((line, index) =>
                         line ? (
                           <Text
                             key={index}
@@ -130,6 +157,9 @@ export function EventCard({
                             color='gray'
                             className='event-analysis-detail'
                           >
+                            {index === 0 && line === row.purpose ? (
+                              <PurposeDot title={row.purpose} inline />
+                            ) : null}
                             {line}
                           </Text>
                         ) : null,

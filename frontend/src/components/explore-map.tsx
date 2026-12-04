@@ -9,6 +9,7 @@ import type { MapEvent } from '../lib/api';
 import { EventClusterLayer } from './event-cluster-layer';
 import { eventBounds, MAP_MAX_ZOOM } from '../lib/event-clusters';
 import type { EventClusterIndex, EventMarker, LocatedEvent } from '../lib/event-clusters';
+import { mapPurposes, purposeColor } from '../lib/explore';
 import 'maplibre-gl/dist/maplibre-gl.css';
 
 /** OpenStreetMap geography with warm land, blue water, and readable place labels. */
@@ -32,7 +33,7 @@ interface ExploreMapProps {
 }
 
 /**
- * Render MapLibre's world basemap with clustered deck.gl event circles and event tooltips.
+ * Render MapLibre's world basemap with numbered clusters, notebook pies and result tooltips.
  * The map survives filter changes; data updates only replace the deck layer. Cleanup releases
  * the observer, map, worker resources and overlay when the Explore route unmounts.
  *
@@ -63,6 +64,7 @@ export function ExploreMap({
     () => events.filter((event): event is LocatedEvent => event.position !== null),
     [events],
   );
+  const purposes = useMemo(() => mapPurposes(located), [located]);
 
   const currentLayers = useRef<EventClusterLayer[]>([]);
 
@@ -313,6 +315,49 @@ export function ExploreMap({
             {error}
           </Text>
         ) : null}
+        <section className='map-legend' aria-label='Map legend'>
+          <Text as='p' size='2' weight='medium'>
+            Analyses per result
+          </Text>
+          <div className='map-legend-sizes' aria-hidden='true'>
+            <span>
+              <i className='legend-dot legend-dot-one' />1
+            </span>
+            <span>
+              <i className='legend-dot legend-dot-five' />5
+            </span>
+            <span>
+              <i className='legend-dot legend-dot-ten' />
+              10+
+            </span>
+          </div>
+          {purposes.length ? (
+            <>
+              <Text as='p' size='2' weight='medium' className='map-legend-heading'>
+                Notebooks
+              </Text>
+              <ul className='map-legend-purposes'>
+                {purposes.map((title) => (
+                  <li key={title}>
+                    <i
+                      className='legend-purpose-dot'
+                      style={{ background: `var(--${purposeColor(title)}-9)` }}
+                      aria-hidden='true'
+                    />
+                    {title}
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
+          <Text as='p' size='1' color='gray'>
+            Numbered circles group nearby results. Select one to zoom in.
+          </Text>
+          <Text as='p' size='1' color='gray' className='explore-sr-only'>
+            Individual circle size shows analysis count and slices show each notebook's share.
+            Select a result to open its card.
+          </Text>
+        </section>
         {pickedGroup ? (
           <section
             ref={eventPicker}

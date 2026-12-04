@@ -367,7 +367,7 @@ class NotebookRunViewSet(
                 {
                     "count": len(groups),
                     "analysis_count": len(set().union(*(group["run_ids"] for group in groups))),
-                    "results": explore.map_events(groups, page_size),
+                    "results": explore.map_events(groups, page_size, runs),
                 }
             ).data
         )

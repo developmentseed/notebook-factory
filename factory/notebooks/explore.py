@@ -375,20 +375,34 @@ def analysis_row(run):
     }
 
 
-def map_events(groups, page_size):
-    """Return all matching result markers with sidebar page numbers, independently of pagination."""
-    return [
-        {
-            "id": group["id"],
-            "kind": group["kind"],
-            "title": group["title"],
-            "catalog": group["catalog"],
-            "position_source": group.get(
-                "position_source", "event" if group["position"] is not None else None
-            ),
-            "position": group["position"],
-            "analysis_count": len(group["run_ids"]),
-            "page": index // page_size + 1 if page_size else 1,
-        }
-        for index, group in enumerate(groups)
-    ]
+def map_events(groups, page_size, runs):
+    """Return every matching result's marker, notebook counts and corresponding sidebar page.
+
+    Notebook counts colour individual markers like the cards, including standalone analyses.
+    """
+    run_ids = set().union(*(group["run_ids"] for group in groups))
+    titles = {
+        pk: title or "Uploaded analysis"
+        for pk, title in runs.filter(pk__in=run_ids).values_list("pk", "notebook__title")
+    }
+    markers = []
+    for index, group in enumerate(groups):
+        counts = defaultdict(int)
+        for pk in group["run_ids"]:
+            counts[titles[pk]] += 1
+        markers.append(
+            {
+                "id": group["id"],
+                "kind": group["kind"],
+                "title": group["title"],
+                "catalog": group["catalog"],
+                "position_source": group.get(
+                    "position_source", "event" if group["position"] is not None else None
+                ),
+                "position": group["position"],
+                "analysis_count": len(group["run_ids"]),
+                "purposes": [{"title": title, "count": counts[title]} for title in sorted(counts)],
+                "page": index // page_size + 1 if page_size else 1,
+            }
+        )
+    return markers

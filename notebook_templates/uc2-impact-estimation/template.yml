@@ -71,7 +71,7 @@ parameters:
       - hospitals
     timesteps:
       type: integer
-      title: Product time steps
+      title: Extent products compared
       default: 3
       minimum: 1
       maximum: 10
