@@ -1,4 +1,4 @@
-import { Heading, Text } from '@radix-ui/themes';
+import { Heading } from '@radix-ui/themes';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import type { ExploreEventsPage, ExploreMapData, ExploreOptions, MapEvent } from '../lib/api';
@@ -20,16 +20,12 @@ const ExploreMap = lazy(() =>
 );
 
 /**
- * Load registered filter choices and select one Montandon source before requesting map and cards.
+ * Load registered choices and active STAC catalogs before requesting map and cards.
  *
  * @returns The Explore workspace or a useful configuration/loading error.
  */
 export function Explore() {
-  const [params] = useSearchParams();
-  const catalog = params.get('catalog');
-  const options = useApi<ExploreOptions>(
-    `/api/runs/explore-options/${catalog ? `?catalog=${encodeURIComponent(catalog)}` : ''}`,
-  );
+  const options = useApi<ExploreOptions>('/api/runs/explore-options/');
 
   if (options.status === 'loading')
     return (
@@ -45,32 +41,19 @@ export function Explore() {
       </div>
     );
 
-  if (!options.data.catalog)
-    return (
-      <div className='event-state'>
-        <Heading as='h1' size='5'>
-          Explore analyses
-        </Heading>
-        <Text as='p'>No active Montandon catalog is available.</Text>
-        <a href='/explore'>Reset Explore</a>
-      </div>
-    );
-
   return <ExploreWorkspace options={options.data} />;
 }
 
 /**
  * Keep map markers, filters, search, card expansion and pagination on the same route state.
  *
- * @param props - Registered controls and the resolved single-catalog configuration.
- * @param props.options - Django-provided choices, including the selected Montandon source.
+ * @param props - Registered controls and active catalog choices.
+ * @param props.options - Django-provided choices, including all active STAC sources.
  * @returns A scrolling column of filters and event cards beside the filtered map.
  */
 function ExploreWorkspace({ options }: { options: ExploreOptions }) {
   const [params, setParams] = useSearchParams();
   const effective = new URLSearchParams(params);
-
-  effective.set('catalog', options.catalog!.slug);
 
   const cards = useApi<ExploreEventsPage>(exploreEventsUrl(effective), true);
   const markers = useApi<ExploreMapData>(exploreMapUrl(effective), true);
@@ -160,9 +143,11 @@ function ExploreWorkspace({ options }: { options: ExploreOptions }) {
     setParams(changeExploreFilter(effective, key, value), { preventScrollReset: true });
   }
 
-  /** Reset filters and selection while retaining the current Montandon source. */
+  /** Reset filters and selection while retaining an explicitly selected catalog. */
   function clearFilters() {
-    setParams(new URLSearchParams({ catalog: options.catalog!.slug }), {
+    const catalog = params.get('catalog');
+
+    setParams(new URLSearchParams(catalog ? { catalog } : {}), {
       preventScrollReset: true,
     });
   }
@@ -195,7 +180,7 @@ function ExploreWorkspace({ options }: { options: ExploreOptions }) {
         <aside
           className='event-sidebar'
           aria-labelledby={cardData ? 'events-heading' : undefined}
-          aria-label={!cardData ? 'Event analyses' : undefined}
+          aria-label={!cardData ? 'Analysis results' : undefined}
           aria-busy={cards.status === 'loading'}
         >
           {cards.status === 'loading' && !cardData ? (

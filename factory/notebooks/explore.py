@@ -1,4 +1,4 @@
-"""Build Explore cards from stored Montandon identities without live catalog requests."""
+"""Build Explore event groups and standalone analysis cards without live catalog requests."""
 
 from collections import defaultdict
 from datetime import UTC, datetime
@@ -11,6 +11,9 @@ from django.urls import reverse
 from factory.events import refs as event_refs
 from factory.events.models import CatalogProfile, EventLinkOverride, LinkVerdict, StacItem
 from factory.notebooks import parameters as run_parameters
+
+# A tilde cannot occur in a catalog slug, so this cannot collide with a configured source.
+UNCATALOGED = "~none"
 
 
 def event_runs(queryset):
@@ -25,7 +28,9 @@ def _stored_events(catalog=None):
     stored references are used: Explore does not perform geographic matching or contact a catalog.
     Staff SAME verdicts join stored items; DIFFERENT verdicts block both direct and transitive joins.
     """
-    queryset = StacItem.objects.filter(catalog__profile=CatalogProfile.MONTANDON)
+    queryset = StacItem.objects.filter(catalog__is_active=True).filter(
+        Q(catalog__profile=CatalogProfile.MONTANDON) | Q(roles__contains=["event"])
+    )
     if catalog:
         queryset = queryset.filter(catalog__slug=catalog)
     items = list(
@@ -34,6 +39,7 @@ def _stored_events(catalog=None):
         .only(
             "catalog_id",
             "catalog__slug",
+            "catalog__profile",
             "collection",
             "item_id",
             "correlation_id",
@@ -71,7 +77,8 @@ def _stored_events(catalog=None):
 
     for item in items:
         refs = set(item.event_refs)
-        refs.update(event_refs.corr_refs(item.correlation_id))
+        if item.catalog.profile == CatalogProfile.MONTANDON:
+            refs.update(event_refs.corr_refs(item.correlation_id))
         refs.add(f"stac:{item.collection}/{item.item_id}")
         item_refs[item.pk] = refs
         for ref in sorted(refs):
@@ -116,6 +123,10 @@ def _stored_events(catalog=None):
             key = f"{catalog_id}:{identity}{suffix}"
             events[key] = {
                 "item": item,
+                "kind": "event",
+                "title": item.title or item.item_id,
+                "catalog": item.catalog.slug,
+                "date": item.occurred_at,
                 "position": next(
                     (
                         position
@@ -134,40 +145,90 @@ def _stored_events(catalog=None):
 
 
 def event_position(item):
-    """Return a valid stored geometry point or bbox center; missing locations remain unmapped."""
-    if item.map_point is not None and not item.map_point.empty:
-        point = list(item.map_point.coords)[:2]
-    elif item.bbox and len(item.bbox) in (4, 6):
-        bounds = item.bbox if len(item.bbox) == 4 else [item.bbox[i] for i in (0, 1, 3, 4)]
-        if not all(isinstance(value, (int, float)) and isfinite(value) for value in bounds):
-            return None
-        west, south, east, north = bounds
-        if not (-180 <= west <= 180 and -180 <= east <= 180 and -90 <= south <= north <= 90):
-            return None
-        east = east + 360 if east < west else east
-        point = [((west + east) / 2 + 180) % 360 - 180, (south + north) / 2]
-    else:
+    """Return an event's representative point from stored geometry or bounding box."""
+    return stored_position(item.map_point, item.bbox)
+
+
+def stored_position(point, bbox=None):
+    """Prefer a valid representative point, falling back to a valid stored bounding box."""
+    if point is not None and not point.empty:
+        coordinates = list(point.coords)[:2]
+        if (
+            len(coordinates) == 2
+            and all(isfinite(value) for value in coordinates)
+            and -180 <= coordinates[0] <= 180
+            and -90 <= coordinates[1] <= 90
+        ):
+            return coordinates
+    if not bbox or len(bbox) not in (4, 6):
         return None
-    if len(point) != 2 or not all(isinstance(value, (int, float)) and isfinite(value) for value in point):
+    bounds = bbox if len(bbox) == 4 else [bbox[index] for index in (0, 1, 3, 4)]
+    if not all(isinstance(value, (int, float)) and isfinite(value) for value in bounds):
         return None
-    return point if -180 <= point[0] <= 180 and -90 <= point[1] <= 90 else None
+    west, south, east, north = bounds
+    if not (-180 <= west <= 180 and -180 <= east <= 180 and -90 <= south <= north <= 90):
+        return None
+    east = east + 360 if east < west else east
+    return [((west + east) / 2 + 180) % 360 - 180, (south + north) / 2]
+
+
+def _locate_standalone_groups(runs, groups):
+    """Fill locations in bulk only for standalone results that survived the search filters.
+
+    Event-linked runs already use their event's location. Deferring these spatial operations
+    avoids repeatedly processing their potentially large administrative-area geometries.
+    """
+    run_ids = [next(iter(group["run_ids"])) for group in groups.values() if group["kind"] == "analysis"]
+    if not run_ids:
+        return
+    locations = (
+        runs.filter(pk__in=run_ids)
+        .prefetch_related(None)
+        .order_by()
+        .annotate(
+            area_map_point=PointOnSurface("area__geom"), item_map_point=PointOnSurface("stac_item__geom")
+        )
+        .values("pk", "area_map_point", "item_map_point", "stac_item__bbox")
+    )
+    for run in locations:
+        group = groups[f"analysis:{run['pk']}"]
+        position = stored_position(run["area_map_point"])
+        source = "analysis_area" if position is not None else None
+        if position is None:
+            position = stored_position(run["item_map_point"], run["stac_item__bbox"])
+            source = "stac_item" if position is not None else None
+        group["position"] = position
+        group["position_source"] = source
 
 
 def event_groups(runs, *, catalog=None, search_terms=(), search_fields=()):
-    """Group lightweight run identities before paging, counting each run once per event.
+    """Group event-linked runs and retain every other eligible published run as a standalone card.
 
     One run can explicitly reference several events. The overall analysis total counts it once,
     while each event's card includes it. Full run objects are loaded only for the requested page.
     Catalog scope is applied to event identities, including reference-only runs. Search terms must
     each match either a member's metadata or the same analysis's searchable fields.
     """
-    events, by_item, by_ref = _stored_events(catalog)
+    events, by_item, by_ref = _stored_events(None if catalog == UNCATALOGED else catalog)
     groups = {}
     created_at = {}
     for run in (
         runs.prefetch_related(None)
         .order_by()
-        .values("pk", "stac_item_id", "stac_item__catalog_id", "event_refs", "created_at")
+        .values(
+            "pk",
+            "stac_item_id",
+            "stac_item__catalog_id",
+            "event_refs",
+            "created_at",
+            "stac_item__catalog__slug",
+            "stac_item__catalog__is_active",
+            "display_title",
+            "notebook__title",
+            "area__name",
+            "stac_item__title",
+            "stac_item__item_id",
+        )
         .distinct()
         .iterator(chunk_size=1000)
     ):
@@ -177,13 +238,42 @@ def event_groups(runs, *, catalog=None, search_terms=(), search_fields=()):
         for ref in run["event_refs"]:
             for normalized in event_refs.parse(ref) or [ref]:
                 matches = by_ref.get(normalized, set())
-                if direct:
+                if run["stac_item__catalog_id"] is not None:
                     matches = {
                         key
                         for key in matches
                         if events[key]["item"].catalog_id == run["stac_item__catalog_id"]
                     }
                 keys.update({direct} if direct in matches else matches)
+        if catalog == UNCATALOGED and (run["stac_item_id"] or keys):
+            continue
+        if not keys:
+            has_catalog = run["stac_item__catalog_id"] is not None
+            eligible = (
+                has_catalog
+                and run["stac_item__catalog__is_active"]
+                and (not catalog or run["stac_item__catalog__slug"] == catalog)
+            ) or (not has_catalog and catalog in (None, "", UNCATALOGED))
+            if not eligible:
+                continue
+            title = run["display_title"] or run["notebook__title"] or "Uploaded notebook"
+            target = run["area__name"] or run["stac_item__title"] or run["stac_item__item_id"]
+            if not run["display_title"] and run["notebook__title"] and target:
+                title = f"{title} / {target}"
+            key = f"analysis:{run['pk']}"
+            groups[key] = {
+                "id": key,
+                "kind": "analysis",
+                "item": None,
+                "title": title,
+                "catalog": run["stac_item__catalog__slug"],
+                "date": run["created_at"],
+                "position": None,
+                "position_source": None,
+                "search_text": [],
+                "run_ids": {run["pk"]},
+                "latest_analysis": run["created_at"],
+            }
         for key in keys:
             group = groups.setdefault(
                 key, {"id": key, **events[key], "run_ids": set(), "latest_analysis": run["created_at"]}
@@ -199,13 +289,14 @@ def event_groups(runs, *, catalog=None, search_terms=(), search_fields=()):
             if not any(term.casefold() in text.casefold() for text in group["search_text"]):
                 group["run_ids"].intersection_update(matching_runs)
     groups = {key: group for key, group in groups.items() if group["run_ids"]}
+    _locate_standalone_groups(runs, groups)
     for group in groups.values():
         group["latest_analysis"] = max(created_at[pk] for pk in group["run_ids"])
     earliest = datetime.min.replace(tzinfo=UTC)
     return sorted(
         groups.values(),
         key=lambda group: (
-            -(group["item"].occurred_at or earliest).timestamp(),
+            -(group["date"] or earliest).timestamp(),
             -group["latest_analysis"].timestamp(),
             group["id"],
         ),
@@ -213,7 +304,7 @@ def event_groups(runs, *, catalog=None, search_terms=(), search_fields=()):
 
 
 def event_cards(runs, groups):
-    """Load the selected event page's runs and build a public, credential-free payload."""
+    """Load the selected result page's runs and build a public, credential-free payload."""
     groups = list(groups)
     run_ids = set().union(*(group["run_ids"] for group in groups))
     page_runs = list(
@@ -223,15 +314,15 @@ def event_cards(runs, groups):
     )
     cards = []
     for group in groups:
-        item = group["item"]
         analyses = [run for run in page_runs if run.pk in group["run_ids"]]
         purposes = sorted({run.notebook.title if run.notebook else "Uploaded analysis" for run in analyses})
         cards.append(
             {
                 "id": group["id"],
-                "title": item.title or item.item_id,
-                "catalog": item.catalog.slug,
-                "date": item.occurred_at,
+                "kind": group["kind"],
+                "title": group["title"],
+                "catalog": group["catalog"],
+                "date": group["date"],
                 "purposes": purposes,
                 "hazards": card_hazards(analyses),
                 "analysis_count": len(analyses),
@@ -268,12 +359,14 @@ def analysis_row(run):
     area = run.area
     return {
         "id": run.pk,
+        "notebook": run.notebook.slug if run.notebook else None,
         "title": run.title,
         "purpose": run.notebook.title if run.notebook else "Uploaded analysis",
-        "notebook": run.notebook.slug if run.notebook else None,
         "created_at": run.created_at,
         "viewer_url": reverse("web:run-view", args=[run.pk]),
-        "area": {"name": area.name, "level": area.level, "level_label": area.display_level} if area else None,
+        "area": {"id": area.pk, "name": area.name, "level": area.level, "level_label": area.display_level}
+        if area
+        else None,
         "template_version": run.template_version.number if run.template_version else None,
         "summary": run.summary,
         "parameters": run_parameters.display_values(
@@ -283,28 +376,33 @@ def analysis_row(run):
 
 
 def map_events(groups, page_size, runs):
-    """Return all matching event markers with sidebar page numbers, independently of pagination.
+    """Return every matching result's marker, notebook counts and corresponding sidebar page.
 
-    Each marker lists its notebooks with analysis counts, so the map can colour it like the cards.
+    Notebook counts colour individual markers like the cards, including standalone analyses.
     """
     run_ids = set().union(*(group["run_ids"] for group in groups))
     titles = {
         pk: title or "Uploaded analysis"
         for pk, title in runs.filter(pk__in=run_ids).values_list("pk", "notebook__title")
     }
-    events = []
+    markers = []
     for index, group in enumerate(groups):
         counts = defaultdict(int)
         for pk in group["run_ids"]:
             counts[titles[pk]] += 1
-        events.append(
+        markers.append(
             {
                 "id": group["id"],
-                "title": group["item"].title or group["item"].item_id,
+                "kind": group["kind"],
+                "title": group["title"],
+                "catalog": group["catalog"],
+                "position_source": group.get(
+                    "position_source", "event" if group["position"] is not None else None
+                ),
                 "position": group["position"],
                 "analysis_count": len(group["run_ids"]),
                 "purposes": [{"title": title, "count": counts[title]} for title in sorted(counts)],
                 "page": index // page_size + 1 if page_size else 1,
             }
         )
-    return events
+    return markers

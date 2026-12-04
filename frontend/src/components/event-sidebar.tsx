@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import type { ExploreEventsPage } from '../lib/api';
 import { explorePageUrl } from '../lib/explore';
 import { EventCard } from './event-card';
+import { AnalysisCard } from './analysis-card';
 
 /** Data and URL state needed to display one page of event disclosures. */
 interface EventSidebarProps {
@@ -35,14 +36,14 @@ export function EventSidebar({
   const expanded = new Set(params.getAll('expanded'));
   const page = Number(params.get('page') || '1');
   const filtered = [...params.keys()].some(
-    (key) => !['expanded', 'page', 'selected', 'catalog'].includes(key),
+    (key) => !['expanded', 'page', 'selected'].includes(key),
   );
 
   return (
     <>
       <header className='event-sidebar-heading'>
         <Heading as='h2' size='3' id='events-heading'>
-          {data.count} {data.count === 1 ? 'event' : 'events'}
+          {data.count} {data.count === 1 ? 'result' : 'results'}
         </Heading>
         <Text as='p' size='2' color='gray' role='status'>
           {loading ? (
@@ -59,46 +60,47 @@ export function EventSidebar({
       {data.results.length === 0 ? (
         <div className='event-empty'>
           <Heading as='h3' size='4'>
-            {filtered ? 'No matching analyses' : 'No event analyses yet'}
+            {filtered ? 'No matching analyses' : 'No published analyses yet'}
           </Heading>
           <Text as='p' size='2' color='gray'>
             {filtered
               ? 'Try changing your filters.'
-              : 'Published analyses linked to a Montandon event will appear here.'}
+              : 'Published analyses and uploads will appear here, with or without an event.'}
           </Text>
           {filtered ? (
-            <Link
-              to={
-                params.get('catalog')
-                  ? `/explore?catalog=${encodeURIComponent(params.get('catalog')!)}`
-                  : '/explore'
-              }
-            >
-              Clear filters
-            </Link>
+            <Link to='/explore'>Clear filters</Link>
           ) : (
             <a href='/'>Browse all analyses</a>
           )}
         </div>
       ) : (
         <div className='event-list' inert={loading}>
-          {data.results.map((event) => (
-            <EventCard
-              key={event.id}
-              event={event}
-              open={expanded.has(event.id)}
-              selected={params.get('selected') === event.id}
-              onHover={onHover}
-              onOpenChange={(open) => onToggle(event.id, open)}
-            />
-          ))}
+          {data.results.map((event) =>
+            event.kind === 'analysis' ? (
+              <AnalysisCard
+                key={event.id}
+                result={event}
+                selected={params.get('selected') === event.id}
+                onHover={onHover}
+              />
+            ) : (
+              <EventCard
+                key={event.id}
+                event={event}
+                open={expanded.has(event.id)}
+                selected={params.get('selected') === event.id}
+                onHover={onHover}
+                onOpenChange={(open) => onToggle(event.id, open)}
+              />
+            ),
+          )}
         </div>
       )}
       {data.previous || data.next ? (
-        <nav className='event-pagination' aria-label='Event pages' inert={loading}>
+        <nav className='event-pagination' aria-label='Result pages' inert={loading}>
           {data.previous ? (
             <Button asChild variant='ghost'>
-              <Link to={explorePageUrl(params, page - 1)}>Previous events</Link>
+              <Link to={explorePageUrl(params, page - 1)}>Previous results</Link>
             </Button>
           ) : (
             <span />
@@ -108,7 +110,7 @@ export function EventSidebar({
           </Text>
           {data.next ? (
             <Button asChild variant='ghost'>
-              <Link to={explorePageUrl(params, page + 1)}>Next events</Link>
+              <Link to={explorePageUrl(params, page + 1)}>Next results</Link>
             </Button>
           ) : (
             <span />
