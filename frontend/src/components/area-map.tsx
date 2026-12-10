@@ -84,7 +84,7 @@ export function AreaMap({ country, level, areas, selected, onToggle }: AreaMapPr
             type: 'fill',
             source: 'areas',
             paint: {
-              'fill-color': ['case', ['get', 'selected'], '#b8481d', '#64748b'],
+              'fill-color': ['case', ['get', 'selected'], '#3e63dd', '#64748b'],
               'fill-opacity': ['case', ['get', 'selected'], 0.35, 0.08],
             },
           });
@@ -94,7 +94,7 @@ export function AreaMap({ country, level, areas, selected, onToggle }: AreaMapPr
             type: 'line',
             source: 'areas',
             paint: {
-              'line-color': ['case', ['get', 'selected'], '#8e3b20', '#64748b'],
+              'line-color': ['case', ['get', 'selected'], '#3a5bc7', '#64748b'],
               'line-width': ['case', ['get', 'selected'], 2.5, 1],
             },
           });

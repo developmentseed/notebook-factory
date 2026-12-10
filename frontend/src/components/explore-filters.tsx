@@ -12,25 +12,26 @@ interface ExploreFiltersProps {
 }
 
 /**
- * Render the mockup's country, hazard, purpose controls and on-demand event search.
+ * Render catalog, country, hazard and notebook choices supplied by Django, plus event search.
  * Selects update the shared URL; event search submits explicitly so typing never moves the map.
  *
  * @param props - Registered options, current URL state and route-owned change handlers.
- * @param props.options - Existing Django country, hazard and template choices.
+ * @param props.options - Active catalogs and registered Django country, hazard and template choices.
  * @param props.params - Current filter selections.
  * @param props.onChange - Applies a filter to both map and sidebar.
- * @param props.onClear - Resets filters within the current Montandon catalog.
+ * @param props.onClear - Resets filters within the current catalog.
  * @returns Labelled Radix controls and an event-search popover.
  */
 export function ExploreFilters({ options, params, onChange, onClear }: ExploreFiltersProps) {
   const [searchOpen, setSearchOpen] = useState(false);
   const search = params.get('q') || params.get('search') || '';
-  const active = ['country', 'hazard', 'purpose', 'notebook', 'template', 'q', 'search'].some(
-    (key) => params.has(key),
+  const active = [...params].some(
+    ([key, value]) =>
+      !['catalog', 'selected', 'expanded', 'page'].includes(key) && Boolean(value.trim()),
   );
 
   /**
-   * Apply the event query only when the user submits the search form.
+   * Apply the analysis or related-event query only when the user submits the search form.
    *
    * @param event - Browser form submission carrying the search text.
    */
@@ -42,6 +43,40 @@ export function ExploreFilters({ options, params, onChange, onClear }: ExploreFi
 
   return (
     <div className='explore-toolbar'>
+      <div className='explore-filter catalog-filter'>
+        <Text as='label' htmlFor='explore-catalog' size='2' weight='medium'>
+          Catalog
+        </Text>
+        <Select.Root
+          value={params.get('catalog') || 'all catalogs'}
+          onValueChange={(value) => onChange('catalog', value === 'all catalogs' ? '' : value)}
+          name='catalog'
+        >
+          <Select.Trigger
+            id='explore-catalog'
+            color='gray'
+            variant='ghost'
+            radius='small'
+            aria-label='Catalog'
+            data-active={Boolean(params.get('catalog'))}
+          />
+          <Select.Content
+            position='popper'
+            color='gray'
+            variant='soft'
+            highContrast
+            className='explore-select-menu'
+          >
+            <Select.Item value='all catalogs'>All catalogs</Select.Item>
+            <Select.Item value='~none'>No catalog</Select.Item>
+            {options.catalogs.map((catalog) => (
+              <Select.Item key={catalog.slug} value={catalog.slug}>
+                {catalog.name}
+              </Select.Item>
+            ))}
+          </Select.Content>
+        </Select.Root>
+      </div>
       <div className='explore-filter country-filter'>
         <Text as='label' htmlFor='explore-country' size='2' weight='medium'>
           Country
@@ -152,8 +187,8 @@ export function ExploreFilters({ options, params, onChange, onClear }: ExploreFi
               color='gray'
               data-active={Boolean(search)}
               radius='small'
-              aria-label={search ? `Search events: ${search}` : 'Search events'}
-              title='Search events'
+              aria-label={search ? `Search analyses: ${search}` : 'Search analyses'}
+              title='Search analyses'
             >
               <svg
                 width='18'
@@ -171,24 +206,24 @@ export function ExploreFilters({ options, params, onChange, onClear }: ExploreFi
             </IconButton>
           </Popover.Trigger>
           <Popover.Content className='explore-search-popover' align='end' size='2'>
-            <search aria-label='Event search'>
+            <search aria-label='Analysis search'>
               <form action='/explore' method='get' onSubmit={submitSearch}>
                 <Text as='label' htmlFor='explore-query' size='2' weight='medium'>
-                  Search events
+                  Search analyses
                 </Text>
                 <TextField.Root
                   id='explore-query'
                   name='q'
                   type='search'
                   defaultValue={search}
-                  placeholder='Event name or ID…'
+                  placeholder='Analysis title or event ID…'
                   autoComplete='off'
                   autoCapitalize='none'
                   spellCheck={false}
                   enterKeyHint='search'
                 />
                 <Text as='p' size='1' color='gray'>
-                  Search {options.catalog?.name} events with published analyses.
+                  Search published analyses and their events.
                 </Text>
                 <Button type='submit' size='2' color='gray' highContrast>
                   Search

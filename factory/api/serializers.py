@@ -310,40 +310,84 @@ class NotebookRunDetailSerializer(NotebookRunSerializer):
         fields = NotebookRunSerializer.Meta.fields + ["log", "notify_emails"]
 
 
+class ExploreHazardSerializer(serializers.Serializer):
+    """A hazard tagged on at least one of an event card's analyses."""
+
+    key = serializers.CharField()
+    label = serializers.CharField()
+
+
+class ExploreAreaSerializer(serializers.Serializer):
+    """The administrative area an analysis covers, without its geometry."""
+
+    id = serializers.IntegerField()
+    name = serializers.CharField()
+    level = serializers.IntegerField()
+    level_label = serializers.CharField()
+
+
+class ExploreParameterSerializer(serializers.Serializer):
+    """One run parameter, already titled and formatted for display."""
+
+    name = serializers.CharField()
+    label = serializers.CharField()
+    value = serializers.CharField()
+
+
 class ExploreAnalysisSerializer(serializers.Serializer):
     """A published analysis link inside a filtered Explore event card."""
 
     id = serializers.UUIDField()
+    notebook = serializers.CharField(allow_null=True)
     title = serializers.CharField()
     purpose = serializers.CharField()
     created_at = serializers.DateTimeField()
     viewer_url = serializers.CharField()
+    area = ExploreAreaSerializer(allow_null=True)
+    template_version = serializers.IntegerField(allow_null=True)
+    summary = serializers.CharField(allow_blank=True)
+    parameters = ExploreParameterSerializer(many=True)
 
 
 class ExploreEventSerializer(serializers.Serializer):
-    """Stored Montandon event metadata and its matching, published analyses."""
+    """An event group or standalone analysis, with published analysis links."""
 
     id = serializers.CharField()
     title = serializers.CharField()
-    catalog = serializers.CharField()
+    kind = serializers.ChoiceField(choices=["event", "analysis"])
+    catalog = serializers.CharField(allow_null=True)
     date = serializers.DateTimeField(allow_null=True)
     purposes = serializers.ListField(child=serializers.CharField())
+    hazards = ExploreHazardSerializer(many=True)
     analysis_count = serializers.IntegerField()
     analyses = ExploreAnalysisSerializer(many=True)
 
 
+class ExploreMapPurposeSerializer(serializers.Serializer):
+    """One notebook behind a map marker and how many of the event's analyses it produced."""
+
+    title = serializers.CharField()
+    count = serializers.IntegerField()
+
+
 class ExploreMapEventSerializer(serializers.Serializer):
-    """A matching event's safe map position and the sidebar page containing its card."""
+    """A result's kind, safe position, notebook counts and corresponding sidebar page."""
 
     id = serializers.CharField()
     title = serializers.CharField()
+    kind = serializers.ChoiceField(choices=["event", "analysis"])
+    catalog = serializers.CharField(allow_null=True)
+    position_source = serializers.ChoiceField(
+        choices=["event", "analysis_area", "stac_item"], allow_null=True
+    )
     position = serializers.ListField(child=serializers.FloatField(), allow_null=True)
     analysis_count = serializers.IntegerField()
+    purposes = ExploreMapPurposeSerializer(many=True)
     page = serializers.IntegerField()
 
 
 class ExploreMapSerializer(serializers.Serializer):
-    """Matching markers across every sidebar page; events without locations are retained."""
+    """Matching result markers across every sidebar page, retaining results without locations."""
 
     count = serializers.IntegerField()
     analysis_count = serializers.IntegerField()

@@ -15,7 +15,7 @@ createRoot(root).render(
   <StrictMode>
     <Theme
       className='app-theme'
-      accentColor='orange'
+      accentColor='indigo'
       grayColor='slate'
       radius='medium'
       appearance='light'
