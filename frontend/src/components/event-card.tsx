@@ -1,4 +1,5 @@
 import * as Collapsible from '@radix-ui/react-collapsible';
+import { useMemo } from 'react';
 import { Badge, Heading, Link, Text } from '@radix-ui/themes';
 import type { ExploreEvent } from '../lib/api';
 import { analysisRows, eventCardId, formatDate, purposeColor } from '../lib/explore';
@@ -35,6 +36,7 @@ function PurposeDot({ title, inline = false }: { title: string; inline?: boolean
 /**
  * Render one event's metadata and a Radix disclosure containing its matching analyses.
  * Heading semantics remain separate from the trigger, and result links use the existing viewer.
+ * Analysis labels are computed only while expanded and reused during map hover updates.
  *
  * @param props - Event content, URL-derived open state, and the route's change handler.
  * @param props.event - Event metadata and matching published analyses from Django.
@@ -51,6 +53,8 @@ export function EventCard({
   onOpenChange,
   onHover,
 }: EventCardProps) {
+  const rows = useMemo(() => (open ? analysisRows(event.analyses) : []), [event.analyses, open]);
+
   return (
     <Collapsible.Root asChild open={open} onOpenChange={onOpenChange}>
       <article
@@ -82,6 +86,9 @@ export function EventCard({
             <Heading as='h3' size='5' weight='medium' className='event-title'>
               {event.title}
             </Heading>
+            <Text as='p' size='1' color='gray' className='event-catalog'>
+              {event.catalog ? `Catalog: ${event.catalog}` : 'No catalog'}
+            </Text>
             <ul className='event-purposes' aria-label='Notebooks'>
               {event.purposes.map((purpose) => (
                 <li key={purpose}>
@@ -125,7 +132,7 @@ export function EventCard({
         </Collapsible.Trigger>
         <Collapsible.Content className='event-content'>
           <ul className='event-analyses'>
-            {analysisRows(event.analyses).map((row) => (
+            {rows.map((row) => (
               <li key={row.id}>
                 <Link asChild highContrast underline='none' className='event-analysis-link'>
                   <a href={row.href}>
@@ -139,7 +146,7 @@ export function EventCard({
                       </Text>
                       {[
                         row.detail,
-                        [row.run, row.differences].filter(Boolean).join(' · '),
+                        [row.run, row.differences].filter(Boolean).join(' / '),
                         row.summary,
                       ].map((line, index) =>
                         line ? (

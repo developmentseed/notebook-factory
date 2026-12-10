@@ -320,6 +320,7 @@ class ExploreHazardSerializer(serializers.Serializer):
 class ExploreAreaSerializer(serializers.Serializer):
     """The administrative area an analysis covers, without its geometry."""
 
+    id = serializers.IntegerField()
     name = serializers.CharField()
     level = serializers.IntegerField()
     level_label = serializers.CharField()
@@ -337,9 +338,9 @@ class ExploreAnalysisSerializer(serializers.Serializer):
     """A published analysis link inside a filtered Explore event card."""
 
     id = serializers.UUIDField()
+    notebook = serializers.CharField(allow_null=True)
     title = serializers.CharField()
     purpose = serializers.CharField()
-    notebook = serializers.CharField(allow_null=True)
     created_at = serializers.DateTimeField()
     viewer_url = serializers.CharField()
     area = ExploreAreaSerializer(allow_null=True)
@@ -349,11 +350,12 @@ class ExploreAnalysisSerializer(serializers.Serializer):
 
 
 class ExploreEventSerializer(serializers.Serializer):
-    """Stored Montandon event metadata and its matching, published analyses."""
+    """An event group or standalone analysis, with published analysis links."""
 
     id = serializers.CharField()
     title = serializers.CharField()
-    catalog = serializers.CharField()
+    kind = serializers.ChoiceField(choices=["event", "analysis"])
+    catalog = serializers.CharField(allow_null=True)
     date = serializers.DateTimeField(allow_null=True)
     purposes = serializers.ListField(child=serializers.CharField())
     hazards = ExploreHazardSerializer(many=True)
@@ -369,10 +371,15 @@ class ExploreMapPurposeSerializer(serializers.Serializer):
 
 
 class ExploreMapEventSerializer(serializers.Serializer):
-    """A matching event's safe map position, notebooks and the sidebar page containing its card."""
+    """A result's kind, safe position, notebook counts and corresponding sidebar page."""
 
     id = serializers.CharField()
     title = serializers.CharField()
+    kind = serializers.ChoiceField(choices=["event", "analysis"])
+    catalog = serializers.CharField(allow_null=True)
+    position_source = serializers.ChoiceField(
+        choices=["event", "analysis_area", "stac_item"], allow_null=True
+    )
     position = serializers.ListField(child=serializers.FloatField(), allow_null=True)
     analysis_count = serializers.IntegerField()
     purposes = ExploreMapPurposeSerializer(many=True)
@@ -380,7 +387,7 @@ class ExploreMapEventSerializer(serializers.Serializer):
 
 
 class ExploreMapSerializer(serializers.Serializer):
-    """Matching markers across every sidebar page; events without locations are retained."""
+    """Matching result markers across every sidebar page, retaining results without locations."""
 
     count = serializers.IntegerField()
     analysis_count = serializers.IntegerField()
